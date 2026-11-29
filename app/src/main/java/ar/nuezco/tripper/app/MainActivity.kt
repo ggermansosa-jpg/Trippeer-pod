@@ -13,6 +13,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
+import android.view.WindowInsets
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
@@ -41,16 +42,23 @@ class MainActivity : Activity(), PodController.UiListener {
         super.onCreate(savedInstanceState)
         PodController.init(this)
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 8, 40, 40) }
         fun header(t: String) = TextView(this).apply {
             text = t; textSize = 16f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 36, 0, 8)
         }
 
-        status = TextView(this).apply { textSize = 18f }
-        root.addView(status)
+        // Fixed bar at the top: status, connect button and PIN never scroll away.
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(40, 24, 40, 16); setBackgroundColor(0xFF202124.toInt())
+        }
+        top.addView(TextView(this).apply {
+            text = "Tripper Plus"; textSize = 22f; setTypeface(typeface, Typeface.BOLD)
+        })
+        status = TextView(this).apply { textSize = 16f; setPadding(0, 8, 0, 8) }
+        top.addView(status)
 
-        connectBtn = Button(this).apply { setOnClickListener { toggleConnect() } }
-        root.addView(connectBtn)
+        connectBtn = Button(this).apply { textSize = 18f; setOnClickListener { toggleConnect() } }
+        top.addView(connectBtn, MATCH_PARENT, WRAP_CONTENT)
 
         // PIN
         pinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
@@ -63,7 +71,7 @@ class MainActivity : Activity(), PodController.UiListener {
             text = "Enviar"
             setOnClickListener { PodController.submitPin(pinInput.text.toString()); pinInput.setText("") }
         })
-        root.addView(pinRow)
+        top.addView(pinRow)
 
         notifWarning = TextView(this).apply {
             text = "⚠ Falta dar acceso a notificaciones para leer las indicaciones de Google Maps / OsmAnd. Tocá acá."
@@ -134,7 +142,25 @@ class MainActivity : Activity(), PodController.UiListener {
         log = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 11f; setTextIsSelectable(true) }
         root.addView(log)
 
-        setContentView(ScrollView(this).apply { addView(root, MATCH_PARENT, WRAP_CONTENT) })
+        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        screen.addView(top, MATCH_PARENT, WRAP_CONTENT)
+        screen.addView(
+            ScrollView(this).apply { addView(root, MATCH_PARENT, WRAP_CONTENT) },
+            LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f),
+        )
+        // Android 15 draws apps edge to edge: keep content clear of the status and navigation bars.
+        screen.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            insets
+        }
+        setContentView(screen)
         requestPermissionsIfNeeded()
     }
 
