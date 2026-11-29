@@ -93,6 +93,16 @@ class ProtocolTest {
         assertEquals(150, n.distanceMeters)
     }
 
+    @Test fun iconNames() {
+        assertEquals("derecho", Icons.name(0x09))
+        assertEquals("rotonda salida 2", Icons.name(0x33))
+        assertEquals(null, Icons.name(0x99))
+    }
+
+    @Test fun callPacket() {
+        assertEquals("40 05 00", Packets.hex(Packets.CALL).substring(0, 8))
+    }
+
     @Test fun parsesKilometersWithComma() {
         assertEquals(1200, ManeuverParser.distanceMeters("1,2 km"))
     }

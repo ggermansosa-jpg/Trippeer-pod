@@ -29,7 +29,12 @@ import ar.nuezco.tripper.protocol.Pod
  * All callbacks are delivered on the main thread.
  */
 @SuppressLint("MissingPermission") // Permissions are requested by MainActivity before connecting.
-class PodConnection(private val ctx: Context, private val listener: Listener) {
+class PodConnection(
+    private val ctx: Context,
+    private val listener: Listener,
+    /** When true, scanning never gives up: the app waits for the bike to be switched on. */
+    private val keepScanning: () -> Boolean = { false },
+) {
 
     interface Listener {
         fun onStatus(text: String)
@@ -78,20 +83,31 @@ class PodConnection(private val ctx: Context, private val listener: Listener) {
         if (scanning || gatt != null) return
         val scanner = adapter.bluetoothLeScanner ?: return
         scanning = true
-        listener.onStatus("Buscando el Tripper… (encendé el contacto de la moto)")
+        listener.onStatus(
+            if (keepScanning()) "Esperando el Tripper… se conecta solo al prender la moto"
+            else "Buscando el Tripper… (encendé el contacto de la moto)",
+        )
         val filters = listOf(ScanFilter.Builder().setDeviceName(Pod.DEVICE_NAME).build())
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
         scanner.startScan(filters, settings, scanCallback)
-        // The pod advertises for under ~30 s after ignition. Keep looking for 60 s.
-        main.postDelayed({
-            if (scanning) {
-                stopScan()
-                listener.onStatus("No se encontró el Tripper. Apagá y prendé el contacto y volvé a conectar.")
-            }
-        }, 60_000)
+        // The pod advertises for under ~30 s after ignition. Without auto-connect, give up after 60 s.
+        // With auto-connect, restart the scan every 10 minutes (Android weakens scans that run too long).
+        main.removeCallbacks(scanTimeout)
+        main.postDelayed(scanTimeout, if (keepScanning()) 10 * 60_000L else 60_000L)
+    }
+
+    private val scanTimeout = Runnable {
+        if (!scanning) return@Runnable
+        stopScan()
+        if (keepScanning()) {
+            main.postDelayed({ startScan() }, 2_000)
+        } else {
+            listener.onStatus("No se encontró el Tripper. Apagá y prendé el contacto y volvé a conectar.")
+        }
     }
 
     private fun stopScan() {
+        main.removeCallbacks(scanTimeout)
         if (!scanning) return
         scanning = false
         manager.adapter?.bluetoothLeScanner?.stopScan(scanCallback)

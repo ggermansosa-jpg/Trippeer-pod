@@ -35,6 +35,23 @@ class PodService : Service() {
 
     private val locationListener = LocationListener { PodController.onLocation(it) }
 
+    private val batteryReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = readBattery(i)
+    }
+
+    private var batteryRegistered = false
+
+    private fun readBattery(i: Intent?) {
+        i ?: return
+        val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        if (level < 0 || scale <= 0) return
+        val status = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == android.os.BatteryManager.BATTERY_STATUS_FULL
+        PodController.onBattery(level * 100 / scale, charging)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -58,6 +75,10 @@ class PodService : Service() {
             startForeground(ID, n)
         }
         startGps()
+        if (!batteryRegistered) {
+            batteryRegistered = true
+            readBattery(registerReceiver(batteryReceiver, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+        }
         PodController.connect()
         return START_STICKY
     }
@@ -92,6 +113,7 @@ class PodService : Service() {
 
     override fun onDestroy() {
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(locationListener)
+        runCatching { unregisterReceiver(batteryReceiver) }
         PodController.disconnect()
         super.onDestroy()
     }

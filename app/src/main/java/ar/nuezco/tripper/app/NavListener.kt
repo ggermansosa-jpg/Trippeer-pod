@@ -55,6 +55,13 @@ class NavListener : NotificationListenerService() {
 
     private fun handle(sbn: StatusBarNotification) {
         seen.merge(sbn.packageName, 1, Int::plus)
+        if (sbn.notification?.category == Notification.CATEGORY_CALL) {
+            // Android 12+ call notifications say whether the call is ringing (1) or already answered (2).
+            val type = sbn.notification.extras?.getInt("android.callType", 1) ?: 1
+            val ringing = type == 1
+            main.post { PodController.onCall(ringing) }
+            return
+        }
         val app = NAV_APPS[sbn.packageName] ?: return
         val n = sbn.notification ?: return
         val e = n.extras
@@ -85,6 +92,10 @@ class NavListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.notification?.category == Notification.CATEGORY_CALL) {
+            main.post { PodController.onCall(false) }
+            return
+        }
         if (sbn.packageName !in NAV_APPS) return
         lastKey = null
         main.post { PodController.onNavigationEnded(sbn.packageName) }

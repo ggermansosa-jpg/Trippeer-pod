@@ -42,6 +42,28 @@ object Icons {
         return (if (rightHandTraffic) 0x32 else 0x0B) + (e - 1)
     }
 
+    private val NAMES = mapOf(
+        DESTINATION to "destino", 0x01 to "destino a la izquierda", 0x02 to "destino a la derecha",
+        0x03 to "incorporarse a la derecha", 0x04 to "incorporarse a la izquierda",
+        FORK_RIGHT to "bifurcación derecha", FORK_LEFT to "bifurcación izquierda",
+        0x07 to "salida derecha", 0x08 to "salida izquierda", STRAIGHT to "derecho",
+        0x0A to "rotonda (horaria)", TURN_LEFT to "girar a la izquierda", TURN_RIGHT to "girar a la derecha",
+        SHARP_LEFT to "giro cerrado izquierda", SHARP_RIGHT to "giro cerrado derecha",
+        SLIGHT_LEFT to "leve izquierda", SLIGHT_RIGHT to "leve derecha", UTURN_CW to "vuelta en U (horaria)",
+        MERGE to "incorporarse", REROUTING to "recalculando", KEEP_RIGHT to "mantenerse a la derecha",
+        KEEP_LEFT to "mantenerse a la izquierda", LANE_LEFT to "carril izquierdo", LANE_RIGHT to "carril derecho",
+        EXIT_RIGHT to "salida derecha (autopista)", EXIT_LEFT to "salida izquierda (autopista)",
+        ROUNDABOUT_CCW to "rotonda", DEPART to "partida", UTURN to "vuelta en U", FERRY to "ferry",
+        0x3F to "tren/ferry", 0x41 to "brújula", NO_DATA to "sin datos móviles", LOW_BATTERY to "batería baja",
+        ROUTE_STARTED to "ruta iniciada", NONE to "vacío",
+    )
+
+    /** Known name of an icon code, if the community has identified it. */
+    fun name(code: Int): String? = NAMES[code]
+        ?: if (code in 0x0B..0x13) "rotonda salida ${code - 0x0A} (mano izquierda)"
+        else if (code in 0x32..0x3A) "rotonda salida ${code - 0x31}"
+        else null
+
     /** Small "next" arrow that goes with a large icon. */
     fun nextFor(icon: Int): Int = when (icon) {
         KEEP_LEFT, EXIT_LEFT -> LANE_LEFT

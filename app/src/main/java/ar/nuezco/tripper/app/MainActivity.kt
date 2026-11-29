@@ -132,6 +132,24 @@ class MainActivity : Activity(), PodController.UiListener {
         root.addView(nightAuto)
         root.addView(nightManual)
 
+        root.addView(header("Avisos y conexión"))
+        val auto = CheckBox(this).apply {
+            text = "Conexión automática: queda esperando y se conecta sola al prender la moto"
+            isChecked = PodController.autoConnect
+        }
+        auto.setOnClickListener { PodController.setOptions(auto = auto.isChecked) }
+        root.addView(auto)
+        val calls = CheckBox(this).apply {
+            text = "Mostrar llamada entrante en el Tripper"; isChecked = PodController.callAlerts
+        }
+        calls.setOnClickListener { PodController.setOptions(calls = calls.isChecked) }
+        root.addView(calls)
+        val battery = CheckBox(this).apply {
+            text = "Avisar en el Tripper si la batería del teléfono baja de 15%"; isChecked = PodController.batteryAlerts
+        }
+        battery.setOnClickListener { PodController.setOptions(battery = battery.isChecked) }
+        root.addView(battery)
+
         root.addView(header("Otros"))
         root.addView(Button(this).apply { text = "Reiniciar km del viaje"; setOnClickListener { PodController.resetTrip() } })
         root.addView(Button(this).apply {
@@ -213,7 +231,16 @@ class MainActivity : Activity(), PodController.UiListener {
             append("Velocidad GPS: ${PodController.speedKmh} km/h\n")
             append("Viaje: %.1f km\n".format(PodController.tripMeters / 1000))
             PodController.bearing?.let { append("Rumbo: ${it.toInt()}°\n") }
-            if (PodController.idleMode == IdleMode.ICON_EXPLORER) append("Ícono en pantalla: 0x%02X\n".format(PodController.explorerIcon))
+            if (PodController.idleMode == IdleMode.ICON_EXPLORER) {
+                val code = PodController.explorerIcon
+                append("Ícono en pantalla: 0x%02X (%d) · %s\n".format(code, code,
+                    ar.nuezco.tripper.protocol.Icons.name(code) ?: "desconocido, ¿qué ves?"))
+            }
+            append("Batería del teléfono: ${PodController.batteryPercent}%")
+            if (PodController.batteryCharging) append(" (cargando)")
+            if (PodController.batteryLow) append(" ⚠ aviso en el Tripper")
+            append('\n')
+            if (PodController.callRinging) append("📞 Llamada entrante en el Tripper\n")
             if (n != null) {
                 append("Navegando (${NavListener.NAV_APPS[PodController.navSource] ?: "?"}): ícono 0x%02X".format(n.icon))
                 n.distanceMeters?.let { append(", en $it m") }

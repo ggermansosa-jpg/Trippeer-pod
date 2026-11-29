@@ -48,6 +48,20 @@ object PodController : PodConnection.Listener {
     var nightAuto = true; private set
     var night = false; private set
     var explorerIcon = 0x09; private set
+    var autoConnect = true; private set
+    var callAlerts = true; private set
+    var batteryAlerts = true; private set
+
+    // Alerts
+    var callRinging = false; private set
+    var batteryPercent = 100; private set
+    var batteryCharging = false; private set
+    private var batteryAlertUntil = 0L
+    private var lastBatteryAlert = 0L
+    private const val LOW_BATTERY = 15
+    private const val BATTERY_ALERT_EVERY_MS = 5 * 60_000L
+    private const val BATTERY_ALERT_SHOW_MS = 4_000L
+    val batteryLow get() = batteryAlerts && !batteryCharging && batteryPercent <= LOW_BATTERY
 
     // Live data
     var nav: NavInstruction? = null; private set
@@ -66,12 +80,15 @@ object PodController : PodConnection.Listener {
     fun init(ctx: Context) {
         if (::app.isInitialized) return
         app = ctx.applicationContext
-        link = PodConnection(app, this)
+        link = PodConnection(app, this) { wantConnected && autoConnect }
         val p = prefs()
         idleMode = runCatching { IdleMode.valueOf(p.getString("idle", "CLOCK")!!) }.getOrDefault(IdleMode.CLOCK)
         navBottom = runCatching { NavBottom.valueOf(p.getString("bottom", "ARRIVAL")!!) }.getOrDefault(NavBottom.ARRIVAL)
         nightAuto = p.getBoolean("nightAuto", true)
         night = p.getBoolean("night", false)
+        autoConnect = p.getBoolean("autoConnect", true)
+        callAlerts = p.getBoolean("callAlerts", true)
+        batteryAlerts = p.getBoolean("batteryAlerts", true)
     }
 
     private fun prefs() = app.getSharedPreferences("tripper", Context.MODE_PRIVATE)
@@ -154,6 +171,43 @@ object PodController : PodConnection.Listener {
         changed()
     }
 
+    fun setOptions(auto: Boolean = autoConnect, calls: Boolean = callAlerts, battery: Boolean = batteryAlerts) {
+        autoConnect = auto
+        callAlerts = calls
+        batteryAlerts = battery
+        prefs().edit().putBoolean("autoConnect", auto).putBoolean("callAlerts", calls)
+            .putBoolean("batteryAlerts", battery).apply()
+        if (!calls) callRinging = false
+        afterOverlayChange()
+        changed()
+    }
+
+    /** Incoming call started (true) or stopped ringing (false). */
+    fun onCall(ringing: Boolean) {
+        if (!callAlerts || ringing == callRinging) return
+        callRinging = ringing
+        PodLog.add(if (ringing) "Llamada entrante" else "Fin de la llamada entrante")
+        afterOverlayChange()
+        changed()
+    }
+
+    fun onBattery(percent: Int, charging: Boolean) {
+        val wasLow = batteryLow
+        batteryPercent = percent
+        batteryCharging = charging
+        if (batteryLow && !wasLow) {
+            PodLog.add("Batería del teléfono baja ($percent%)")
+            lastBatteryAlert = 0L
+        }
+        if (wasLow != batteryLow) afterOverlayChange()
+        changed()
+    }
+
+    private fun afterOverlayChange() {
+        returningToClock = false
+        if (currentScreen() == null && shownScreen) beginReturnToClock() else sendScreen()
+    }
+
     fun resetTrip() {
         tripMeters = 0.0
         changed()
@@ -228,9 +282,23 @@ object PodController : PodConnection.Listener {
 
     /** The packet that should be on the pod right now, or null for the pod's own clock. */
     private fun currentScreen(): ByteArray? {
-        if (System.currentTimeMillis() - navAt > NAV_STALE_MS) nav = null
+        val now = System.currentTimeMillis()
+        if (now - navAt > NAV_STALE_MS) nav = null
         val n = nav
         val nightNow = isNight()
+        // The pod draws the call icon itself; it must be re-sent while the phone rings.
+        if (callRinging) return Packets.CALL
+        if (batteryLow) {
+            if (n == null && idleMode != IdleMode.ICON_EXPLORER) {
+                return Packets.navigation(Icons.LOW_BATTERY, PodDistance.NONE, nightNow)
+            }
+            // While navigating, flash the warning for a few seconds every few minutes.
+            if (now - lastBatteryAlert > BATTERY_ALERT_EVERY_MS) {
+                lastBatteryAlert = now
+                batteryAlertUntil = now + BATTERY_ALERT_SHOW_MS
+            }
+            if (now < batteryAlertUntil) return Packets.navigation(Icons.LOW_BATTERY, PodDistance.NONE, nightNow)
+        }
         if (n != null) {
             val d = n.distanceMeters?.let { PodDistance.ofMeters(it) } ?: PodDistance.NONE
             return Packets.navigation(n.icon, d, nightNow, Icons.nextFor(n.icon), navBottomLine(n))
@@ -316,7 +384,8 @@ object PodController : PodConnection.Listener {
         awaitingPin = false
         changed()
         // After the pod drops the link it advertises again right away: reconnect.
-        if (wantConnected && byPod) main.postDelayed({ if (wantConnected) link.startScan() }, 1_000)
+        // With auto-connect we also keep waiting after the bike is switched off.
+        if (wantConnected && (byPod || autoConnect)) main.postDelayed({ if (wantConnected) link.startScan() }, 1_000)
     }
 
     override fun onPodWrote(data: ByteArray) {
