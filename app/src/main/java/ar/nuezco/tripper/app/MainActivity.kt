@@ -55,6 +55,7 @@ class MainActivity : Activity(), PodController.UiListener {
     private lateinit var infoText: TextView
     private lateinit var explorerRow: LinearLayout
     private lateinit var explorerName: TextView
+    private lateinit var probeName: TextView
     private val idleChips = mutableMapOf<IdleMode, TextView>()
     private val bottomChips = mutableMapOf<NavBottom, TextView>()
     private val limitChips = mutableMapOf<Int, TextView>()
@@ -158,6 +159,16 @@ class MainActivity : Activity(), PodController.UiListener {
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(px(4), px(8), px(4), 0) })
         }
         explorerRow.addView(steps)
+        probeName = TextView(this).apply {
+            textSize = 14f; setTextColor(this@MainActivity.text); gravity = Gravity.CENTER; setPadding(0, px(16), 0, 0)
+        }
+        explorerRow.addView(probeName)
+        val probeSteps = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        listOf("‹ Prueba anterior" to -1, "Siguiente prueba ›" to 1).forEach { (t, d) ->
+            probeSteps.addView(chipButton(t, cardHi) { PodController.stepProbe(d) },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(px(4), px(8), px(4), 0) })
+        }
+        explorerRow.addView(probeSteps)
         content.addView(explorerRow, lp(top = 8))
 
         content.addView(section("Línea de abajo al navegar"))
@@ -414,6 +425,10 @@ class MainActivity : Activity(), PodController.UiListener {
         explorerRow.visibility = if (c.idleMode == IdleMode.ICON_EXPLORER) View.VISIBLE else View.GONE
         val code = c.explorerIcon
         explorerName.text = "Ícono %d (0x%02X)\n%s".format(code, code, Icons.name(code) ?: "Desconocido: ¿qué ves en el Tripper?")
+        val probes = ar.nuezco.tripper.protocol.Probes.ALL
+        val pr = probes[c.probeIndex]
+        probeName.text = "Línea de abajo · prueba %d de %d\n%s\nbytes 8-13: %02X %02X %02X %02X %02X %02X".format(
+            c.probeIndex + 1, probes.size, pr.name, pr.b8, pr.b9, pr.b10, pr.b11, pr.b12, pr.b13)
 
         if (diagOpen) {
             diagText.text = buildString {

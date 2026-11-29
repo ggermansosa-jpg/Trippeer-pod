@@ -99,6 +99,16 @@ class ProtocolTest {
         assertEquals(null, Icons.name(0x99))
     }
 
+    @Test fun probesAreValidPackets() {
+        Probes.ALL.forEach { pr ->
+            val p = Probes.packet(0x09, pr, night = false)
+            assertEquals(20, p.size)
+            val crc = Crc16.ccittFalse(p, 18)
+            assertEquals(crc shr 8, p[18].toInt() and 0xFF)
+            assertEquals(crc and 0xFF, p[19].toInt() and 0xFF)
+        }
+    }
+
     @Test fun callPacket() {
         assertEquals("40 05 00", Packets.hex(Packets.CALL).substring(0, 8))
     }

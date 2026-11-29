@@ -54,6 +54,8 @@ object PodController : PodConnection.Listener {
     var nightAuto = true; private set
     var night = false; private set
     var explorerIcon = 0x09; private set
+    /** Index into [ar.nuezco.tripper.protocol.Probes.ALL] for the bottom-line explorer. */
+    var probeIndex = 1; private set
     var autoConnect = true; private set
     var callAlerts = true; private set
     var batteryAlerts = true; private set
@@ -243,6 +245,13 @@ object PodController : PodConnection.Listener {
         prefs().edit().putBoolean("nightAuto", auto).putBoolean("night", manualNight).apply()
         sendScreen()
         changed()
+    }
+
+    fun stepProbe(delta: Int) {
+        val n = ar.nuezco.tripper.protocol.Probes.ALL.size
+        probeIndex = (probeIndex + delta + n) % n
+        PodLog.add("Prueba ${probeIndex + 1}: ${ar.nuezco.tripper.protocol.Probes.ALL[probeIndex].name}")
+        sendScreen(); changed()
     }
 
     fun stepExplorer(delta: Int) {
@@ -475,9 +484,8 @@ object PodController : PodConnection.Listener {
             IdleMode.SPEEDO -> Packets.speedometer(speedKmh, nightNow, tripBottom())
             IdleMode.COMPASS -> stableCompass()?.let { Packets.compass(it, nightNow) }
                 ?: Packets.navigation(Icons.NO_DATA, PodDistance.NONE, nightNow)
-            IdleMode.ICON_EXPLORER -> Packets.navigation(
-                explorerIcon, PodDistance.rawNumber(explorerIcon), nightNow, Icons.NONE,
-                BottomLine.None, ringByDistance = false,
+            IdleMode.ICON_EXPLORER -> ar.nuezco.tripper.protocol.Probes.packet(
+                explorerIcon, ar.nuezco.tripper.protocol.Probes.ALL[probeIndex], nightNow,
             )
         }
     }
