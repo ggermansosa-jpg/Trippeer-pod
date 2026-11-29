@@ -67,7 +67,8 @@ object ManeuverParser {
             left || right -> side(Icons.TURN_LEFT, Icons.TURN_RIGHT)
             "derecho" in t || "recto" in t || "continua" in t || "segui" in t || "sigue" in t ||
                 "straight" in t || "continue" in t || "head " in t || "dirigite" in t || "dirigete" in t ||
-                "toma " in t || "tomar" in t -> Icons.STRAIGHT
+                "toma " in t || "tomar" in t || "direccion" in t || "hacia" in t || "toward" in t ||
+                "en direction" in t -> Icons.STRAIGHT
             else -> null
         }
     }
@@ -97,10 +98,15 @@ object ManeuverParser {
      */
     fun parse(primary: List<String>, secondary: List<String>, rightHandTraffic: Boolean = true): NavInstruction? {
         val main = primary.filter { it.isNotBlank() }
-        val icon = main.asSequence().mapNotNull { iconFor(it, rightHandTraffic) }.firstOrNull() ?: return null
+        val parsedIcon = main.asSequence().mapNotNull { iconFor(it, rightHandTraffic) }.firstOrNull()
         val dist = main.asSequence().mapNotNull { distanceMeters(it) }.firstOrNull()
 
         val sec = normalize(secondary.joinToString(" · "))
+        // A navigation notification with a distance or an ETA but wording we don't know: show "straight on"
+        // rather than nothing, so the distance still reaches the pod.
+        val icon = parsedIcon
+            ?: if (dist != null || CLOCK.containsMatchIn(sec) || MINUTES.containsMatchIn(sec)) Icons.STRAIGHT
+            else return null
         val remaining = sec.split('·', '•', '-', '|').asSequence().mapNotNull { distanceMeters(it) }.firstOrNull()
         val arrival = CLOCK.find(sec)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
         val minutes = HOURS_MIN.find(sec)?.let { m ->

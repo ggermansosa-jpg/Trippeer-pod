@@ -219,6 +219,9 @@ class MainActivity : Activity(), PodController.UiListener {
                 n.distanceMeters?.let { append(", en $it m") }
                 append('\n')
             }
+            val raw = NavListener.lastRaw
+            append(if (raw.isEmpty()) "Última notificación de navegación: ninguna todavía"
+                else "Última notificación de navegación:\n$raw")
         }
         log.text = PodLog.text()
     }

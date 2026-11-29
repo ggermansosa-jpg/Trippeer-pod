@@ -85,6 +85,14 @@ class ProtocolTest {
         assertEquals(12 to 30, n.arrival)
     }
 
+    @Test fun parsesHeadingToward() {
+        assertEquals(Icons.STRAIGHT, ManeuverParser.iconFor("en dirección a Nicaragua"))
+        val n = ManeuverParser.parse(listOf("150 m", "Algo desconocido"), listOf("13 min · 6,0 km · 15:50"))
+        assertNotNull(n)
+        assertEquals(Icons.STRAIGHT, n.icon)
+        assertEquals(150, n.distanceMeters)
+    }
+
     @Test fun parsesKilometersWithComma() {
         assertEquals(1200, ManeuverParser.distanceMeters("1,2 km"))
     }
