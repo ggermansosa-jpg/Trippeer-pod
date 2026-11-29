@@ -57,6 +57,9 @@ class MainActivity : Activity(), PodController.UiListener {
     private lateinit var explorerName: TextView
     private val idleChips = mutableMapOf<IdleMode, TextView>()
     private val bottomChips = mutableMapOf<NavBottom, TextView>()
+    private val limitChips = mutableMapOf<Int, TextView>()
+    private val targetChips = mutableMapOf<Target, TextView>()
+    private lateinit var targetInfo: TextView
     private lateinit var diagBody: LinearLayout
     private lateinit var diagText: TextView
     private lateinit var logText: TextView
@@ -161,7 +164,28 @@ class MainActivity : Activity(), PodController.UiListener {
         content.addView(chipGrid(listOf(
             NavBottom.ARRIVAL to "Llegada", NavBottom.TIME_LEFT to "Tiempo restante",
             NavBottom.DISTANCE_LEFT to "Distancia", NavBottom.SPEED to "Velocidad",
+            NavBottom.TRIP_ROTATE to "Computadora de viaje (rota cada 4 s)",
         ), bottomChips) { PodController.setNavBottom(it) })
+
+        content.addView(section("Alerta de velocidad"))
+        content.addView(chipGrid(listOf(0 to "Apagada", 40 to "40 km/h", 60 to "60 km/h", 80 to "80 km/h",
+            110 to "110 km/h", 130 to "130 km/h"), limitChips) { PodController.setSpeedLimit(it) })
+
+        content.addView(section("Ir a (sin Google Maps)"))
+        content.addView(chipGrid(listOf(Target.NONE to "Nada", Target.HOME to "🏠  Casa",
+            Target.BIKE to "🏍  Moto estacionada"), targetChips) { t ->
+            val missing = (t == Target.HOME && PodController.home == null) || (t == Target.BIKE && PodController.bike == null)
+            if (missing) {
+                targetInfo.text = if (t == Target.HOME) "Primero guardá tu casa con el botón de abajo."
+                    else "Todavía no hay moto guardada: se guarda sola cuando apagás la moto."
+            } else PodController.setTarget(t)
+        })
+        targetInfo = TextView(this).apply { textSize = 13f; setTextColor(muted); setPadding(px(4), px(8), 0, 0) }
+        content.addView(targetInfo)
+        content.addView(chipButton("Guardar casa aquí", card) {
+            targetInfo.text = if (PodController.saveHomeHere()) "Casa guardada en tu ubicación actual."
+                else "Todavía no hay señal GPS."
+        }, lp(top = 8))
 
         // ---- Settings -------------------------------------------------------------------------
         content.addView(section("Ajustes"))
@@ -361,11 +385,17 @@ class MainActivity : Activity(), PodController.UiListener {
 
         preview.show(c.lastScreen, connected, c.nightNow)
         speedText.text = "${c.speedKmh}"
-        tripText.text = "Viaje  %.1f km".format(c.tripMeters / 1000)
+        tripText.text = "Viaje  %.1f km · máx %d".format(c.tripMeters / 1000, c.maxSpeedKmh)
         infoText.text = buildString {
             val n = c.nav
             if (n != null) append("Navegando con ${NavListener.NAV_APPS[c.navSource] ?: "GPS"}\n")
             if (c.callRinging) append("Llamada entrante\n")
+            if (c.overSpeed) append("⚠ Pasaste los ${c.speedLimit} km/h\n")
+            if (c.navBottom == NavBottom.TRIP_ROTATE || c.idleMode == IdleMode.SPEEDO) {
+                append("Abajo: ${c.tripItem.label}\n")
+            }
+            val mins = (c.rideMillis / 60_000).toInt()
+            append("Andando %d:%02d · prom %d km/h\n".format(mins / 60, mins % 60, c.avgSpeedKmh))
             append("Batería ${c.batteryPercent}%")
             if (c.batteryCharging) append(" · cargando")
             if (c.batteryLow) append(" · aviso activo")
@@ -373,6 +403,14 @@ class MainActivity : Activity(), PodController.UiListener {
 
         idleChips.forEach { (m, chip) -> styleChip(chip, m == c.idleMode) }
         bottomChips.forEach { (b, chip) -> styleChip(chip, b == c.navBottom) }
+        limitChips.forEach { (v, chip) -> styleChip(chip, v == c.speedLimit) }
+        targetChips.forEach { (t, chip) -> styleChip(chip, t == c.target) }
+        if (c.target != Target.NONE) {
+            targetInfo.text = c.targetMeters?.let { m ->
+                if (m < 1000) "A $m m" else "A %.1f km".format(m / 1000f)
+            }?.let { "$it · seguí la flecha del Tripper (parado muestra la brújula hacia el destino)" }
+                ?: "Esperando señal GPS…"
+        }
         explorerRow.visibility = if (c.idleMode == IdleMode.ICON_EXPLORER) View.VISIBLE else View.GONE
         val code = c.explorerIcon
         explorerName.text = "Ícono %d (0x%02X)\n%s".format(code, code, Icons.name(code) ?: "Desconocido: ¿qué ves en el Tripper?")

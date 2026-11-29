@@ -19,7 +19,13 @@ import kotlin.math.roundToInt
 enum class IdleMode { CLOCK, SPEEDO, COMPASS, ICON_EXPLORER }
 
 /** What goes in the bottom line while navigating. */
-enum class NavBottom { ARRIVAL, TIME_LEFT, DISTANCE_LEFT, SPEED }
+enum class NavBottom { ARRIVAL, TIME_LEFT, DISTANCE_LEFT, SPEED, TRIP_ROTATE }
+
+/** Saved place to be guided to without a navigation app. */
+enum class Target { NONE, HOME, BIKE }
+
+/** What the rotating trip computer is showing right now. */
+enum class TripItem(val label: String) { DISTANCE("km del viaje"), TIME("tiempo andando"), AVG("promedio km/h"), MAX("máxima km/h") }
 
 /**
  * Brains of the app: keeps the link alive, decides which screen to show and re-sends it every 1.5 s
@@ -53,6 +59,26 @@ object PodController : PodConnection.Listener {
     var batteryAlerts = true; private set
     var greeting = true; private set
     var callDigits = true; private set
+    /** Speed alert limit in km/h, 0 = off. */
+    var speedLimit = 0; private set
+    var target = Target.NONE; private set
+
+    // Trip computer
+    var rideMillis = 0L; private set
+    var maxSpeedKmh = 0; private set
+    val avgSpeedKmh get() = if (rideMillis < 60_000) 0 else (tripMeters / 1000 / (rideMillis / 3_600_000.0)).roundToInt()
+    var tripItem = TripItem.DISTANCE; private set
+    private var lastFixAt = 0L
+    private const val TRIP_ROTATE_MS = 4_000L
+
+    // Saved places
+    var home: Location? = null; private set
+    var bike: Location? = null; private set
+    var targetMeters: Int? = null; private set
+
+    // Speed alert
+    var overSpeed = false; private set
+    private var speedAlertCycle = 0L
 
     /** Last packet put on the pod's screen (null = the pod's own clock). Used for the preview in the app. */
     var lastScreen: ByteArray? = null; private set
@@ -103,6 +129,47 @@ object PodController : PodConnection.Listener {
         batteryAlerts = p.getBoolean("batteryAlerts", true)
         greeting = p.getBoolean("greeting", true)
         callDigits = p.getBoolean("callDigits", true)
+        speedLimit = p.getInt("speedLimit", 0)
+        home = loadPlace("home")
+        bike = loadPlace("bike")
+    }
+
+    private fun loadPlace(key: String): Location? {
+        val lat = prefs().getString("${key}_lat", null)?.toDoubleOrNull() ?: return null
+        val lon = prefs().getString("${key}_lon", null)?.toDoubleOrNull() ?: return null
+        return Location(key).apply { latitude = lat; longitude = lon }
+    }
+
+    private fun savePlace(key: String, l: Location) {
+        prefs().edit().putString("${key}_lat", l.latitude.toString()).putString("${key}_lon", l.longitude.toString()).apply()
+    }
+
+    fun setSpeedLimit(kmh: Int) {
+        speedLimit = kmh
+        prefs().edit().putInt("speedLimit", kmh).apply()
+        overSpeed = false
+        sendScreen(); changed()
+    }
+
+    /** Saves the phone's current position as home. Returns false without a GPS fix. */
+    fun saveHomeHere(): Boolean {
+        val l = lastLoc ?: return false
+        home = Location(l); savePlace("home", l)
+        PodLog.add("Casa guardada")
+        changed(); return true
+    }
+
+    fun setTarget(t: Target) {
+        target = t
+        targetMeters = null
+        returningToClock = false
+        if (currentScreen() == null && shownScreen) beginReturnToClock() else sendScreen()
+        changed()
+    }
+
+    fun resetTripComputer() {
+        tripMeters = 0.0; rideMillis = 0L; maxSpeedKmh = 0
+        changed()
     }
 
     private fun prefs() = app.getSharedPreferences("tripper", Context.MODE_PRIVATE)
@@ -233,6 +300,7 @@ object PodController : PodConnection.Listener {
     }
 
     fun resetTrip() {
+        rideMillis = 0L; maxSpeedKmh = 0
         tripMeters = 0.0
         changed()
     }
@@ -261,10 +329,24 @@ object PodController : PodConnection.Listener {
     fun onLocation(loc: Location) {
         speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).roundToInt() else 0
         if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) bearing = loc.bearing
+        val now = System.currentTimeMillis()
         lastLoc?.let { prev ->
-            if (loc.accuracy < 25f && loc.hasSpeed() && loc.speed > 1f) tripMeters += prev.distanceTo(loc)
+            if (loc.accuracy < 25f && loc.hasSpeed() && loc.speed > 1f) {
+                tripMeters += prev.distanceTo(loc)
+                if (lastFixAt > 0) rideMillis += (now - lastFixAt).coerceAtMost(5_000L)
+            }
         }
+        lastFixAt = now
+        if (loc.accuracy < 25f) maxSpeedKmh = maxOf(maxSpeedKmh, speedKmh)
         lastLoc = loc
+        // Speed alert with 3 km/h hysteresis.
+        val wasOver = overSpeed
+        overSpeed = speedLimit > 0 && (if (overSpeed) speedKmh > speedLimit - 3 else speedKmh > speedLimit)
+        if (overSpeed && !wasOver) { PodLog.add("Velocidad $speedKmh km/h, límite $speedLimit"); speedAlertCycle = now }
+        if (wasOver != overSpeed) {
+            returningToClock = false
+            if (currentScreen() == null && shownScreen) beginReturnToClock() else sendScreen()
+        }
         changed()
     }
 
@@ -285,6 +367,47 @@ object PodController : PodConnection.Listener {
         NavBottom.DISTANCE_LEFT -> n.remainingMeters?.let { BottomLine.Distance(PodDistance.ofMeters(it)) }
             ?: BottomLine.None
         NavBottom.SPEED -> BottomLine.Distance(PodDistance.rawNumber(speedKmh))
+        NavBottom.TRIP_ROTATE -> tripBottom()
+    }
+
+    /** Rotating trip computer for the bottom line: km, riding time, average and top speed. */
+    private fun tripBottom(): BottomLine {
+        val items = TripItem.entries
+        tripItem = items[((System.currentTimeMillis() / TRIP_ROTATE_MS) % items.size).toInt()]
+        return when (tripItem) {
+            TripItem.DISTANCE -> BottomLine.Distance(PodDistance.ofMeters(tripMeters.toInt()))
+            TripItem.TIME -> (rideMillis / 60_000).toInt().let { BottomLine.Duration(it / 60, it % 60) }
+            TripItem.AVG -> BottomLine.Distance(PodDistance.rawNumber(avgSpeedKmh))
+            TripItem.MAX -> BottomLine.Distance(PodDistance.rawNumber(maxSpeedKmh))
+        }
+    }
+
+    /** Arrow and distance towards a saved place, from the GPS heading. */
+    private fun guidanceScreen(t: Location, night: Boolean): ByteArray? {
+        val here = lastLoc ?: return Packets.navigation(Icons.NO_DATA, PodDistance.NONE, night)
+        val meters = here.distanceTo(t).toInt()
+        targetMeters = meters
+        val bottom = if (navBottom == NavBottom.TRIP_ROTATE) tripBottom() else BottomLine.None
+        if (meters < 30) return Packets.navigation(Icons.DESTINATION, PodDistance.ofMeters(meters), night, Icons.NONE, bottom)
+        val toTarget = here.bearingTo(t)
+        val heading = bearing
+        if (heading == null || speedKmh < 5) {
+            // Standing still: no reliable heading, so show the compass pointing where the target is.
+            return Packets.compass(CompassDir.fromBearing(toTarget), night)
+        }
+        var rel = (toTarget - heading) % 360f
+        if (rel > 180f) rel -= 360f
+        if (rel < -180f) rel += 360f
+        val a = kotlin.math.abs(rel)
+        val left = rel < 0
+        val icon = when {
+            a <= 25f -> Icons.STRAIGHT
+            a <= 60f -> if (left) Icons.SLIGHT_LEFT else Icons.SLIGHT_RIGHT
+            a <= 120f -> if (left) Icons.TURN_LEFT else Icons.TURN_RIGHT
+            a <= 160f -> if (left) Icons.SHARP_LEFT else Icons.SHARP_RIGHT
+            else -> Icons.UTURN
+        }
+        return Packets.navigation(icon, PodDistance.ofMeters(meters), night, Icons.NONE, bottom, ringByDistance = false)
     }
 
     private fun arrivalFromMinutes(min: Int): BottomLine {
@@ -331,16 +454,25 @@ object PodController : PodConnection.Listener {
             }
             if (now < batteryAlertUntil) return Packets.navigation(Icons.LOW_BATTERY, PodDistance.NONE, nightNow)
         }
+        if (overSpeed) {
+            val alert = Packets.navigation(Icons.SPEED_ALERT, PodDistance.rawNumber(speedKmh), nightNow, Icons.NONE,
+                BottomLine.Distance(PodDistance.rawNumber(speedLimit)), ringByDistance = false)
+            val guiding = n != null || target != Target.NONE
+            // Without navigation the alert stays; while navigating it flashes 2 s out of every 6 s.
+            if (!guiding || ((now - speedAlertCycle) % 6_000L) < 2_000L) return alert
+        }
         if (n != null) {
             val d = n.distanceMeters?.let { PodDistance.ofMeters(it) } ?: PodDistance.NONE
             return Packets.navigation(n.icon, d, nightNow, Icons.nextFor(n.icon), navBottomLine(n))
         }
+        when (target) {
+            Target.HOME -> home?.let { return guidanceScreen(it, nightNow) }
+            Target.BIKE -> bike?.let { return guidanceScreen(it, nightNow) }
+            Target.NONE -> {}
+        }
         return when (idleMode) {
             IdleMode.CLOCK -> null
-            IdleMode.SPEEDO -> Packets.speedometer(
-                speedKmh, nightNow,
-                BottomLine.Distance(PodDistance.ofMeters(tripMeters.toInt())),
-            )
+            IdleMode.SPEEDO -> Packets.speedometer(speedKmh, nightNow, tripBottom())
             IdleMode.COMPASS -> stableCompass()?.let { Packets.compass(it, nightNow) }
                 ?: Packets.navigation(Icons.NO_DATA, PodDistance.NONE, nightNow)
             IdleMode.ICON_EXPLORER -> Packets.navigation(
@@ -449,6 +581,8 @@ object PodController : PodConnection.Listener {
         main.removeCallbacks(tick)
         main.removeCallbacks(greetFrames)
         lastDropAt = System.currentTimeMillis()
+        // The pod drops when the ignition goes off: remember where the bike was parked.
+        lastLoc?.let { if (it.accuracy < 50f) { bike = Location(it); savePlace("bike", it) } }
         lastScreen = null
         awaitingPin = false
         changed()

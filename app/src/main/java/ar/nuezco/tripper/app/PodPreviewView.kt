@@ -121,6 +121,7 @@ class PodPreviewView(ctx: Context) : View(ctx) {
         Icons.REROUTING -> "⟳"
         Icons.LOW_BATTERY -> "▯"
         Icons.NO_DATA -> "✕"
+        Icons.SPEED_ALERT, 0x40 -> "⚠"
         Icons.NONE -> ""
         in 0x31..0x3A, in 0x0A..0x13 -> "⟲"
         else -> "?"

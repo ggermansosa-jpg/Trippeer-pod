@@ -29,6 +29,8 @@ object Icons {
     const val UTURN = 0x3D
     const val FERRY = 0x3E
     const val NO_DATA = 0x42
+    /** "Speed limit exceeded" according to community notes (not confirmed on hardware). */
+    const val SPEED_ALERT = 0x43
     const val LOW_BATTERY = 0x44
     const val ROUTE_STARTED = 0x45
     const val NONE = 0xFF
@@ -54,7 +56,7 @@ object Icons {
         KEEP_LEFT to "mantenerse a la izquierda", LANE_LEFT to "carril izquierdo", LANE_RIGHT to "carril derecho",
         EXIT_RIGHT to "salida derecha (autopista)", EXIT_LEFT to "salida izquierda (autopista)",
         ROUNDABOUT_CCW to "rotonda", DEPART to "partida", UTURN to "vuelta en U", FERRY to "ferry",
-        0x3F to "tren/ferry", 0x41 to "brújula", NO_DATA to "sin datos móviles", LOW_BATTERY to "batería baja",
+        0x3F to "tren/ferry", 0x41 to "brújula", SPEED_ALERT to "exceso de velocidad (sin confirmar)", NO_DATA to "sin datos móviles", LOW_BATTERY to "batería baja",
         ROUTE_STARTED to "ruta iniciada", NONE to "vacío",
     )
 
