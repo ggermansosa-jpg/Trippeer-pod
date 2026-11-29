@@ -1,0 +1,325 @@
+package ar.nuezco.tripper.app
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.content.Context
+import android.location.Location
+import android.os.Handler
+import android.os.Looper
+import ar.nuezco.tripper.protocol.BottomLine
+import ar.nuezco.tripper.protocol.CompassDir
+import ar.nuezco.tripper.protocol.Icons
+import ar.nuezco.tripper.protocol.NavInstruction
+import ar.nuezco.tripper.protocol.Packets
+import ar.nuezco.tripper.protocol.PodDistance
+import java.util.Calendar
+import kotlin.math.roundToInt
+
+/** What the pod shows when there is no active navigation. */
+enum class IdleMode { CLOCK, SPEEDO, COMPASS, ICON_EXPLORER }
+
+/** What goes in the bottom line while navigating. */
+enum class NavBottom { ARRIVAL, TIME_LEFT, DISTANCE_LEFT, SPEED }
+
+/**
+ * Brains of the app: keeps the link alive, decides which screen to show and re-sends it every 1.5 s
+ * (the pod drops the link ~5 s after the last screen packet).
+ */
+@SuppressLint("StaticFieldLeak") // Holds the application context only.
+object PodController : PodConnection.Listener {
+
+    interface UiListener { fun onChanged() }
+
+    private const val TICK_MS = 1_500L
+    private const val NAV_STALE_MS = 90_000L
+
+    private lateinit var app: Context
+    private lateinit var link: PodConnection
+    private val main = Handler(Looper.getMainLooper())
+    private val uiListeners = mutableSetOf<UiListener>()
+
+    var status = "Desconectado"; private set
+    var awaitingPin = false; private set
+    var wantConnected = false; private set
+
+    // Settings (persisted)
+    var idleMode = IdleMode.CLOCK; private set
+    var navBottom = NavBottom.ARRIVAL; private set
+    var nightAuto = true; private set
+    var night = false; private set
+    var explorerIcon = 0x09; private set
+
+    // Live data
+    var nav: NavInstruction? = null; private set
+    private var navAt = 0L
+    var navSource: String? = null; private set
+    var speedKmh = 0; private set
+    var bearing: Float? = null; private set
+    var tripMeters = 0.0; private set
+    private var lastLoc: Location? = null
+    private var compassDir: CompassDir? = null
+
+    /** A screen was shown and we want the clock back: stop sending so the pod drops and comes back on its clock. */
+    private var returningToClock = false
+    private var shownScreen = false
+
+    fun init(ctx: Context) {
+        if (::app.isInitialized) return
+        app = ctx.applicationContext
+        link = PodConnection(app, this)
+        val p = prefs()
+        idleMode = runCatching { IdleMode.valueOf(p.getString("idle", "CLOCK")!!) }.getOrDefault(IdleMode.CLOCK)
+        navBottom = runCatching { NavBottom.valueOf(p.getString("bottom", "ARRIVAL")!!) }.getOrDefault(NavBottom.ARRIVAL)
+        nightAuto = p.getBoolean("nightAuto", true)
+        night = p.getBoolean("night", false)
+    }
+
+    private fun prefs() = app.getSharedPreferences("tripper", Context.MODE_PRIVATE)
+
+    fun addListener(l: UiListener) { uiListeners += l }
+    fun removeListener(l: UiListener) { uiListeners -= l }
+    private fun changed() = uiListeners.toList().forEach { it.onChanged() }
+
+    // ---- User actions ---------------------------------------------------------------------------
+
+    fun connect() {
+        wantConnected = true
+        link.startScan()
+        changed()
+    }
+
+    fun disconnect() {
+        wantConnected = false
+        main.removeCallbacks(tick)
+        link.disconnect()
+        awaitingPin = false
+        changed()
+    }
+
+    fun shutdown() {
+        disconnect()
+        link.close()
+    }
+
+    val connected get() = link.ready
+
+    fun submitPin(pin: String) {
+        link.send(Packets.pin(pin))
+        PodLog.add("PIN enviado")
+        lastDevice?.let { prefs().edit().putBoolean("paired_${it.address}", true).apply() }
+        awaitingPin = false
+        main.postDelayed({ sendTime(); link.send(Packets.PING) }, 300)
+        status = "Conectado"
+        changed()
+    }
+
+    /** Forget pairing so the next connection asks the pod for a new PIN. */
+    fun forgetPairing() {
+        val p = prefs()
+        p.edit().apply { p.all.keys.filter { it.startsWith("paired_") }.forEach { remove(it) } }.apply()
+        PodLog.add("Vinculación olvidada: la próxima conexión pedirá PIN")
+        changed()
+    }
+
+    fun setIdleMode(m: IdleMode) {
+        if (m == idleMode) return
+        val wasScreen = idleMode != IdleMode.CLOCK
+        idleMode = m
+        prefs().edit().putString("idle", m.name).apply()
+        if (m == IdleMode.CLOCK && wasScreen && nav == null && shownScreen) beginReturnToClock()
+        else returningToClock = false
+        if (m != IdleMode.CLOCK) sendScreen()
+        changed()
+    }
+
+    fun setNavBottom(b: NavBottom) {
+        navBottom = b
+        prefs().edit().putString("bottom", b.name).apply()
+        sendScreen()
+        changed()
+    }
+
+    fun setNight(auto: Boolean, manualNight: Boolean) {
+        nightAuto = auto
+        night = manualNight
+        prefs().edit().putBoolean("nightAuto", auto).putBoolean("night", manualNight).apply()
+        sendScreen()
+        changed()
+    }
+
+    fun stepExplorer(delta: Int) {
+        explorerIcon = (explorerIcon + delta + 256) % 256
+        PodLog.add("Ícono de prueba 0x%02X".format(explorerIcon))
+        sendScreen()
+        changed()
+    }
+
+    fun resetTrip() {
+        tripMeters = 0.0
+        changed()
+    }
+
+    // ---- Data in --------------------------------------------------------------------------------
+
+    fun onNavigation(source: String, n: NavInstruction) {
+        val first = nav == null
+        nav = n
+        navAt = System.currentTimeMillis()
+        navSource = source
+        returningToClock = false
+        if (first) link.send(Packets.navigation(Icons.ROUTE_STARTED, PodDistance.ofMeters(0), isNight()))
+        sendScreen()
+        changed()
+    }
+
+    fun onNavigationEnded(source: String) {
+        if (navSource != source) return
+        nav = null
+        navSource = null
+        if (idleMode == IdleMode.CLOCK && shownScreen) beginReturnToClock() else sendScreen()
+        changed()
+    }
+
+    fun onLocation(loc: Location) {
+        speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).roundToInt() else 0
+        if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) bearing = loc.bearing
+        lastLoc?.let { prev ->
+            if (loc.accuracy < 25f && loc.hasSpeed() && loc.speed > 1f) tripMeters += prev.distanceTo(loc)
+        }
+        lastLoc = loc
+        changed()
+    }
+
+    // ---- Screens --------------------------------------------------------------------------------
+
+    private fun isNight(): Boolean {
+        if (!nightAuto) return night
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return h >= 20 || h < 7
+    }
+
+    private fun navBottomLine(n: NavInstruction): BottomLine = when (navBottom) {
+        NavBottom.ARRIVAL -> n.arrival?.let { BottomLine.ArrivalTime24h(it.first, it.second) }
+            ?: n.remainingMinutes?.let { arrivalFromMinutes(it) } ?: BottomLine.None
+        NavBottom.TIME_LEFT -> n.remainingMinutes?.let { BottomLine.Duration(it / 60, it % 60) } ?: BottomLine.None
+        NavBottom.DISTANCE_LEFT -> n.remainingMeters?.let { BottomLine.Distance(PodDistance.ofMeters(it)) }
+            ?: BottomLine.None
+        NavBottom.SPEED -> BottomLine.Distance(PodDistance.rawNumber(speedKmh))
+    }
+
+    private fun arrivalFromMinutes(min: Int): BottomLine {
+        val c = Calendar.getInstance().apply { add(Calendar.MINUTE, min) }
+        return BottomLine.ArrivalTime24h(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+    }
+
+    private fun stableCompass(): CompassDir? {
+        val b = bearing ?: return compassDir
+        val cand = CompassDir.fromBearing(b)
+        val cur = compassDir
+        if (cur == null || cand == cur) { compassDir = cand; return cand }
+        // Hysteresis: only switch sector when 10° past the boundary.
+        val center = CompassDir.entries.indexOf(cur) * 45f
+        var diff = (b - center) % 360f
+        if (diff > 180f) diff -= 360f
+        if (diff < -180f) diff += 360f
+        if (kotlin.math.abs(diff) > 22.5f + 10f) compassDir = cand
+        return compassDir
+    }
+
+    /** The packet that should be on the pod right now, or null for the pod's own clock. */
+    private fun currentScreen(): ByteArray? {
+        if (System.currentTimeMillis() - navAt > NAV_STALE_MS) nav = null
+        val n = nav
+        val nightNow = isNight()
+        if (n != null) {
+            val d = n.distanceMeters?.let { PodDistance.ofMeters(it) } ?: PodDistance.NONE
+            return Packets.navigation(n.icon, d, nightNow, Icons.nextFor(n.icon), navBottomLine(n))
+        }
+        return when (idleMode) {
+            IdleMode.CLOCK -> null
+            IdleMode.SPEEDO -> Packets.speedometer(
+                speedKmh, nightNow,
+                BottomLine.Distance(PodDistance.ofMeters(tripMeters.toInt())),
+            )
+            IdleMode.COMPASS -> stableCompass()?.let { Packets.compass(it, nightNow) }
+                ?: Packets.navigation(Icons.NO_DATA, PodDistance.NONE, nightNow)
+            IdleMode.ICON_EXPLORER -> Packets.navigation(
+                explorerIcon, PodDistance.rawNumber(explorerIcon), nightNow, Icons.NONE,
+                BottomLine.None, ringByDistance = false,
+            )
+        }
+    }
+
+    private fun sendScreen() {
+        if (!link.ready || awaitingPin || returningToClock) return
+        val s = currentScreen() ?: return
+        shownScreen = true
+        link.send(s)
+    }
+
+    private fun beginReturnToClock() {
+        // The pod only goes back to its clock after it drops the link itself; stop sending and reconnect.
+        returningToClock = true
+        PodLog.add("Volviendo al reloj: el Tripper se va a desconectar unos segundos")
+    }
+
+    private fun sendTime() {
+        val c = Calendar.getInstance()
+        link.send(Packets.time24h(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE)))
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!link.ready) return
+            if (!awaitingPin && !returningToClock) {
+                val s = currentScreen()
+                if (s != null) { shownScreen = true; link.send(s) } else link.send(Packets.PING)
+            } else if (awaitingPin) {
+                link.send(Packets.PING)
+            }
+            main.postDelayed(this, TICK_MS)
+        }
+    }
+
+    // ---- Link events ----------------------------------------------------------------------------
+
+    private var lastDevice: BluetoothDevice? = null
+
+    override fun onStatus(text: String) {
+        status = text
+        PodLog.add(text)
+        changed()
+    }
+
+    override fun onReady(device: BluetoothDevice) {
+        lastDevice = device
+        shownScreen = false
+        returningToClock = false
+        val paired = prefs().getBoolean("paired_${device.address}", false)
+        if (paired) {
+            link.send(Packets.HANDSHAKE_RESUME)
+            main.postDelayed({ sendTime() }, 200)
+            main.postDelayed({ link.send(Packets.PING); link.send(Packets.PING) }, 350)
+            main.postDelayed({ status = "Conectado"; changed(); sendScreen() }, 700)
+        } else {
+            link.send(Packets.HANDSHAKE_SHOW_PIN)
+            awaitingPin = true
+            status = "Ingresá el PIN que muestra el Tripper"
+        }
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, TICK_MS)
+        changed()
+    }
+
+    override fun onDisconnected(byPod: Boolean) {
+        main.removeCallbacks(tick)
+        awaitingPin = false
+        changed()
+        // After the pod drops the link it advertises again right away: reconnect.
+        if (wantConnected && byPod) main.postDelayed({ if (wantConnected) link.startScan() }, 1_000)
+    }
+
+    override fun onPodWrote(data: ByteArray) {
+        PodLog.add("← ${Packets.hex(data)}")
+    }
+}
