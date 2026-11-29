@@ -59,7 +59,10 @@ class NavListener : NotificationListenerService() {
             // Android 12+ call notifications say whether the call is ringing (1) or already answered (2).
             val type = sbn.notification.extras?.getInt("android.callType", 1) ?: 1
             val ringing = type == 1
-            main.post { PodController.onCall(ringing) }
+            val title = sbn.notification.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            // A saved contact shows its name: look up its number in the phone book (needs contacts permission).
+            val caller = if ((title?.count { it.isDigit() } ?: 0) >= 3) title else numberForName(title) ?: title
+            main.post { PodController.onCall(ringing, caller) }
             return
         }
         val app = NAV_APPS[sbn.packageName] ?: return
@@ -89,6 +92,20 @@ class NavListener : NotificationListenerService() {
             if (parsed != null) PodController.onNavigation(sbn.packageName, parsed)
             else PodLog.add("No se reconoció la maniobra")
         }
+    }
+
+    private fun numberForName(name: String?): String? {
+        if (name.isNullOrBlank()) return null
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        return runCatching {
+            contentResolver.query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} = ?",
+                arrayOf(name), null,
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {

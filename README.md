@@ -19,7 +19,8 @@ Hace lo mismo que la app oficial y suma cosas que la oficial no muestra.
   - Brújula.
   - **Explorador de íconos**: recorre los 256 códigos de ícono para descubrir qué tiene grabado el Tripper.
 - Día/noche automático o manual.
-- Registro en pantalla de todo lo que se manda y recibe, para investigar.
+- Llamada entrante (ícono + últimos 3 dígitos), aviso de batería baja, saludo al conectar y conexión automática.
+- Sección de diagnóstico (oculta) con todo lo que se manda y recibe.
 
 ## Qué no se puede
 

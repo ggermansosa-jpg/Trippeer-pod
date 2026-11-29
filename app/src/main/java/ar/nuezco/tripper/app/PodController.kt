@@ -51,6 +51,18 @@ object PodController : PodConnection.Listener {
     var autoConnect = true; private set
     var callAlerts = true; private set
     var batteryAlerts = true; private set
+    var greeting = true; private set
+    var callDigits = true; private set
+
+    /** Last packet put on the pod's screen (null = the pod's own clock). Used for the preview in the app. */
+    var lastScreen: ByteArray? = null; private set
+    /** Last 3 digits of the incoming caller's number, if known. */
+    var callerDigits: Int? = null; private set
+
+    // Greeting animation shown once when the bike is switched on.
+    private var greetStart = 0L
+    private var lastDropAt = 0L
+    private const val GREET_MS = 3_500L
 
     // Alerts
     var callRinging = false; private set
@@ -89,6 +101,8 @@ object PodController : PodConnection.Listener {
         autoConnect = p.getBoolean("autoConnect", true)
         callAlerts = p.getBoolean("callAlerts", true)
         batteryAlerts = p.getBoolean("batteryAlerts", true)
+        greeting = p.getBoolean("greeting", true)
+        callDigits = p.getBoolean("callDigits", true)
     }
 
     private fun prefs() = app.getSharedPreferences("tripper", Context.MODE_PRIVATE)
@@ -171,19 +185,29 @@ object PodController : PodConnection.Listener {
         changed()
     }
 
-    fun setOptions(auto: Boolean = autoConnect, calls: Boolean = callAlerts, battery: Boolean = batteryAlerts) {
+    fun setOptions(
+        auto: Boolean = autoConnect, calls: Boolean = callAlerts, battery: Boolean = batteryAlerts,
+        greet: Boolean = greeting, digits: Boolean = callDigits,
+    ) {
         autoConnect = auto
         callAlerts = calls
         batteryAlerts = battery
+        greeting = greet
+        callDigits = digits
         prefs().edit().putBoolean("autoConnect", auto).putBoolean("callAlerts", calls)
-            .putBoolean("batteryAlerts", battery).apply()
+            .putBoolean("batteryAlerts", battery).putBoolean("greeting", greet)
+            .putBoolean("callDigits", digits).apply()
         if (!calls) callRinging = false
         afterOverlayChange()
         changed()
     }
 
     /** Incoming call started (true) or stopped ringing (false). */
-    fun onCall(ringing: Boolean) {
+    fun onCall(ringing: Boolean, caller: String? = null) {
+        if (ringing) {
+            val digits = caller?.filter { it.isDigit() }.orEmpty()
+            callerDigits = if (digits.length >= 3) digits.takeLast(3).toInt() else null
+        }
         if (!callAlerts || ringing == callRinging) return
         callRinging = ringing
         PodLog.add(if (ringing) "Llamada entrante" else "Fin de la llamada entrante")
@@ -246,6 +270,8 @@ object PodController : PodConnection.Listener {
 
     // ---- Screens --------------------------------------------------------------------------------
 
+    val nightNow get() = isNight()
+
     private fun isNight(): Boolean {
         if (!nightAuto) return night
         val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -286,6 +312,12 @@ object PodController : PodConnection.Listener {
         if (now - navAt > NAV_STALE_MS) nav = null
         val n = nav
         val nightNow = isNight()
+        // Greeting: "route started" flag, then the compass spins once.
+        val g = now - greetStart
+        if (g in 0 until GREET_MS) {
+            return if (g < 1_500) Packets.navigation(Icons.ROUTE_STARTED, PodDistance.NONE, nightNow)
+            else Packets.compass(CompassDir.entries[((g - 1_500) / 250).toInt() % 8], nightNow)
+        }
         // The pod draws the call icon itself; it must be re-sent while the phone rings.
         if (callRinging) return Packets.CALL
         if (batteryLow) {
@@ -321,8 +353,32 @@ object PodController : PodConnection.Listener {
     private fun sendScreen() {
         if (!link.ready || awaitingPin || returningToClock) return
         val s = currentScreen() ?: return
+        put(s)
+    }
+
+    /** Sends a screen packet. While ringing, the caller's last digits go underneath the call overlay. */
+    private fun put(s: ByteArray) {
         shownScreen = true
+        val digits = callerDigits
+        if (s === Packets.CALL || (s.size > 1 && s[0] == 0x40.toByte() && s[1] == 0x05.toByte())) {
+            if (callDigits && digits != null) {
+                link.send(Packets.navigation(Icons.NONE, PodDistance.rawNumber(digits), isNight(), ringByDistance = false))
+            }
+        }
         link.send(s)
+        lastScreen = s
+    }
+
+    private val greetFrames = object : Runnable {
+        override fun run() {
+            if (!link.ready || System.currentTimeMillis() - greetStart >= GREET_MS) {
+                if (link.ready && currentScreen() == null) beginReturnToClock() else sendScreen()
+                changed(); return
+            }
+            currentScreen()?.let { put(it) }
+            changed()
+            main.postDelayed(this, 250)
+        }
     }
 
     private fun beginReturnToClock() {
@@ -341,7 +397,7 @@ object PodController : PodConnection.Listener {
             if (!link.ready) return
             if (!awaitingPin && !returningToClock) {
                 val s = currentScreen()
-                if (s != null) { shownScreen = true; link.send(s) } else link.send(Packets.PING)
+                if (s != null) put(s) else { link.send(Packets.PING); lastScreen = null }
             } else if (awaitingPin) {
                 link.send(Packets.PING)
             }
@@ -368,7 +424,17 @@ object PodController : PodConnection.Listener {
             link.send(Packets.HANDSHAKE_RESUME)
             main.postDelayed({ sendTime() }, 200)
             main.postDelayed({ link.send(Packets.PING); link.send(Packets.PING) }, 350)
-            main.postDelayed({ status = "Conectado"; changed(); sendScreen() }, 700)
+            main.postDelayed({
+                status = "Conectado"
+                // Greet when the bike was just switched on, not on the quick reconnects the pod needs.
+                if (greeting && System.currentTimeMillis() - lastDropAt > 60_000L) {
+                    greetStart = System.currentTimeMillis()
+                    main.post(greetFrames)
+                } else {
+                    sendScreen()
+                }
+                changed()
+            }, 700)
         } else {
             link.send(Packets.HANDSHAKE_SHOW_PIN)
             awaitingPin = true
@@ -381,6 +447,9 @@ object PodController : PodConnection.Listener {
 
     override fun onDisconnected(byPod: Boolean) {
         main.removeCallbacks(tick)
+        main.removeCallbacks(greetFrames)
+        lastDropAt = System.currentTimeMillis()
+        lastScreen = null
         awaitingPin = false
         changed()
         // After the pod drops the link it advertises again right away: reconnect.

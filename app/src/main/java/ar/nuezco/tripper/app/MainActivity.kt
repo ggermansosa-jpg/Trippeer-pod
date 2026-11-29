@@ -6,168 +6,226 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
-import android.view.WindowInsets
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
-import android.widget.CheckBox
+import android.view.WindowInsets
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import ar.nuezco.tripper.protocol.Icons
 
-/** Single screen, built in code to keep the app free of extra libraries. */
+/** Dark, car-style single screen built in code (no extra libraries). */
 class MainActivity : Activity(), PodController.UiListener {
 
-    private lateinit var status: TextView
-    private lateinit var live: TextView
-    private lateinit var connectBtn: Button
-    private lateinit var pinRow: LinearLayout
-    private lateinit var pinInput: EditText
-    private lateinit var explorerRow: LinearLayout
-    private lateinit var notifWarning: TextView
-    private lateinit var log: TextView
+    // Palette
+    private val bg = 0xFF0E0F12.toInt()
+    private val card = 0xFF1A1C21.toInt()
+    private val cardHi = 0xFF252830.toInt()
+    private val text = 0xFFF2F2F2.toInt()
+    private val muted = 0xFF8A8F99.toInt()
+    private val accent = 0xFFFF6A13.toInt()
+    private val ok = 0xFF34C77B.toInt()
+
+    private val dp get() = resources.displayMetrics.density
+    private fun px(v: Int) = (v * dp).toInt()
     private val main = Handler(Looper.getMainLooper())
+
+    private lateinit var statusPill: TextView
+    private lateinit var statusText: TextView
+    private lateinit var connectBtn: TextView
+    private lateinit var pinCard: LinearLayout
+    private lateinit var pinInput: EditText
+    private lateinit var notifCard: TextView
+    private lateinit var preview: PodPreviewView
+    private lateinit var speedText: TextView
+    private lateinit var tripText: TextView
+    private lateinit var infoText: TextView
+    private lateinit var explorerRow: LinearLayout
+    private lateinit var explorerName: TextView
+    private val idleChips = mutableMapOf<IdleMode, TextView>()
+    private val bottomChips = mutableMapOf<NavBottom, TextView>()
+    private lateinit var diagBody: LinearLayout
+    private lateinit var diagText: TextView
+    private lateinit var logText: TextView
+    private var diagOpen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PodController.init(this)
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 8, 40, 40) }
-        fun header(t: String) = TextView(this).apply {
-            text = t; textSize = 16f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 36, 0, 8)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(px(16), px(8), px(16), px(24))
         }
 
-        // Fixed bar at the top: status, connect button and PIN never scroll away.
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(40, 24, 40, 16); setBackgroundColor(0xFF202124.toInt())
-        }
-        top.addView(TextView(this).apply {
-            text = "Tripper Plus"; textSize = 22f; setTypeface(typeface, Typeface.BOLD)
+        // ---- Hero: bike + title + status -------------------------------------------------------
+        val hero = FrameLayout(this).apply { background = rounded(card, 24) ; setPadding(px(16), px(16), px(16), px(16)) }
+        val heroCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        heroCol.addView(TextView(this).apply {
+            text = "Tripper Plus"; textSize = 26f; setTextColor(this@MainActivity.text); typeface = Typeface.DEFAULT_BOLD
         })
-        status = TextView(this).apply { textSize = 16f; setPadding(0, 8, 0, 8) }
-        top.addView(status)
+        heroCol.addView(TextView(this).apply { text = "Hunter 350 · Rebel Black"; textSize = 14f; setTextColor(muted) })
+        statusPill = TextView(this).apply {
+            textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setPadding(px(12), px(4), px(12), px(4))
+        }
+        heroCol.addView(statusPill, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = px(10) })
+        statusText = TextView(this).apply { textSize = 13f; setTextColor(muted); setPadding(0, px(6), px(120), 0) }
+        heroCol.addView(statusText)
+        hero.addView(heroCol)
+        hero.addView(ImageView(this).apply { setImageResource(R.drawable.moto); adjustViewBounds = true },
+            FrameLayout.LayoutParams(px(170), WRAP_CONTENT, Gravity.END or Gravity.BOTTOM))
+        content.addView(hero, MATCH_PARENT, WRAP_CONTENT)
 
-        connectBtn = Button(this).apply { textSize = 18f; setOnClickListener { toggleConnect() } }
-        top.addView(connectBtn, MATCH_PARENT, WRAP_CONTENT)
+        connectBtn = TextView(this).apply {
+            textSize = 18f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; setTextColor(0xFF000000.toInt())
+            setPadding(0, px(16), 0, px(16)); setOnClickListener { toggleConnect() }
+        }
+        content.addView(connectBtn, lp(top = 12))
 
         // PIN
-        pinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
-        pinInput = EditText(this).apply {
-            hint = "PIN de 6 dígitos"; inputType = InputType.TYPE_CLASS_NUMBER
-            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        pinCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; background = rounded(cardHi, 18); setPadding(px(16), px(8), px(8), px(8))
+            gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE
         }
-        pinRow.addView(pinInput)
-        pinRow.addView(Button(this).apply {
-            text = "Enviar"
-            setOnClickListener { PodController.submitPin(pinInput.text.toString()); pinInput.setText("") }
+        pinInput = EditText(this).apply {
+            hint = "PIN que muestra el Tripper"; inputType = InputType.TYPE_CLASS_NUMBER
+            setTextColor(this@MainActivity.text); setHintTextColor(muted); textSize = 18f
+        }
+        pinCard.addView(pinInput, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        pinCard.addView(chipButton("Enviar", accent) {
+            PodController.submitPin(pinInput.text.toString()); pinInput.setText("")
         })
-        top.addView(pinRow)
+        content.addView(pinCard, lp(top = 12))
 
-        notifWarning = TextView(this).apply {
-            text = "⚠ Falta dar acceso a notificaciones para leer las indicaciones de Google Maps / OsmAnd. Tocá acá."
-            setTextColor(0xFFFFB300.toInt()); setPadding(0, 16, 0, 0)
+        notifCard = TextView(this).apply {
+            text = "Falta el acceso a notificaciones para leer Google Maps. Tocá para activarlo."
+            setTextColor(0xFF000000.toInt()); textSize = 14f; background = rounded(0xFFFFB300.toInt(), 18)
+            setPadding(px(16), px(12), px(16), px(12))
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
-        root.addView(notifWarning)
+        content.addView(notifCard, lp(top = 12))
 
-        live = TextView(this).apply { setPadding(0, 16, 0, 0); typeface = Typeface.MONOSPACE }
-        root.addView(live)
-
-        // Idle mode
-        root.addView(header("Sin navegación, el Tripper muestra"))
-        val idle = RadioGroup(this)
-        val idleOptions = listOf(
-            IdleMode.CLOCK to "Reloj (como la app original)",
-            IdleMode.SPEEDO to "Velocímetro GPS (número grande) + km del viaje (experimento)",
-            IdleMode.COMPASS to "Brújula",
-            IdleMode.ICON_EXPLORER to "Explorador de íconos (para investigar)",
-        )
-        idleOptions.forEach { (mode, label) ->
-            idle.addView(RadioButton(this).apply {
-                id = View.generateViewId(); text = label; isChecked = PodController.idleMode == mode
-                setOnClickListener { PodController.setIdleMode(mode) }
-            })
+        // ---- Live: pod preview + speed --------------------------------------------------------
+        content.addView(section("En el Tripper ahora"))
+        val live = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; background = rounded(card, 24)
+            setPadding(px(16), px(16), px(16), px(16)); gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(idle)
+        preview = PodPreviewView(this)
+        live.addView(preview, LinearLayout.LayoutParams(px(150), px(150)))
+        val stats = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), 0, 0, 0) }
+        speedText = TextView(this).apply { textSize = 44f; typeface = Typeface.DEFAULT_BOLD; setTextColor(this@MainActivity.text) }
+        stats.addView(speedText)
+        stats.addView(TextView(this).apply { text = "km/h GPS"; textSize = 13f; setTextColor(muted) })
+        tripText = TextView(this).apply { textSize = 16f; setTextColor(this@MainActivity.text); setPadding(0, px(10), 0, 0) }
+        stats.addView(tripText)
+        infoText = TextView(this).apply { textSize = 13f; setTextColor(muted); setPadding(0, px(4), 0, 0) }
+        stats.addView(infoText)
+        live.addView(stats, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        content.addView(live, MATCH_PARENT, WRAP_CONTENT)
 
-        explorerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        explorerRow.addView(Button(this).apply { text = "−16"; setOnClickListener { PodController.stepExplorer(-16) } })
-        explorerRow.addView(Button(this).apply { text = "‹"; setOnClickListener { PodController.stepExplorer(-1) } })
-        explorerRow.addView(Button(this).apply { text = "›"; setOnClickListener { PodController.stepExplorer(1) } })
-        explorerRow.addView(Button(this).apply { text = "+16"; setOnClickListener { PodController.stepExplorer(16) } })
-        root.addView(explorerRow)
+        // ---- Modes ----------------------------------------------------------------------------
+        content.addView(section("Sin navegación muestra"))
+        content.addView(chipGrid(listOf(
+            IdleMode.CLOCK to "🕒  Reloj", IdleMode.SPEEDO to "⏱  Velocidad",
+            IdleMode.COMPASS to "🧭  Brújula", IdleMode.ICON_EXPLORER to "🔍  Íconos",
+        ), idleChips) { PodController.setIdleMode(it) })
 
-        // Bottom line while navigating
-        root.addView(header("Durante la navegación, línea de abajo"))
-        val bottom = RadioGroup(this)
-        listOf(
-            NavBottom.ARRIVAL to "Hora de llegada",
-            NavBottom.TIME_LEFT to "Tiempo restante",
-            NavBottom.DISTANCE_LEFT to "Distancia restante",
-            NavBottom.SPEED to "Velocidad GPS (experimento, se ve con \"m\")",
-        ).forEach { (b, label) ->
-            bottom.addView(RadioButton(this).apply {
-                id = View.generateViewId(); text = label; isChecked = PodController.navBottom == b
-                setOnClickListener { PodController.setNavBottom(b) }
-            })
+        explorerRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rounded(card, 18) }
+        explorerRow.setPadding(px(12), px(12), px(12), px(12))
+        explorerName = TextView(this).apply { textSize = 15f; setTextColor(this@MainActivity.text); gravity = Gravity.CENTER }
+        explorerRow.addView(explorerName)
+        val steps = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        listOf("−16" to -16, "‹" to -1, "›" to 1, "+16" to 16).forEach { (t, d) ->
+            steps.addView(chipButton(t, cardHi) { PodController.stepExplorer(d) },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(px(4), px(8), px(4), 0) })
         }
-        root.addView(bottom)
+        explorerRow.addView(steps)
+        content.addView(explorerRow, lp(top = 8))
 
-        // Night
-        root.addView(header("Pantalla"))
-        val nightManual = CheckBox(this).apply { text = "Modo noche"; isChecked = PodController.night }
-        val nightAuto = CheckBox(this).apply { text = "Día/noche automático (noche de 20 a 7 h)"; isChecked = PodController.nightAuto }
-        nightAuto.setOnClickListener { PodController.setNight(nightAuto.isChecked, nightManual.isChecked); refresh() }
-        nightManual.setOnClickListener { PodController.setNight(nightAuto.isChecked, nightManual.isChecked) }
-        root.addView(nightAuto)
-        root.addView(nightManual)
+        content.addView(section("Línea de abajo al navegar"))
+        content.addView(chipGrid(listOf(
+            NavBottom.ARRIVAL to "Llegada", NavBottom.TIME_LEFT to "Tiempo restante",
+            NavBottom.DISTANCE_LEFT to "Distancia", NavBottom.SPEED to "Velocidad",
+        ), bottomChips) { PodController.setNavBottom(it) })
 
-        root.addView(header("Avisos y conexión"))
-        val auto = CheckBox(this).apply {
-            text = "Conexión automática: queda esperando y se conecta sola al prender la moto"
-            isChecked = PodController.autoConnect
-        }
-        auto.setOnClickListener { PodController.setOptions(auto = auto.isChecked) }
-        root.addView(auto)
-        val calls = CheckBox(this).apply {
-            text = "Mostrar llamada entrante en el Tripper"; isChecked = PodController.callAlerts
-        }
-        calls.setOnClickListener { PodController.setOptions(calls = calls.isChecked) }
-        root.addView(calls)
-        val battery = CheckBox(this).apply {
-            text = "Avisar en el Tripper si la batería del teléfono baja de 15%"; isChecked = PodController.batteryAlerts
-        }
-        battery.setOnClickListener { PodController.setOptions(battery = battery.isChecked) }
-        root.addView(battery)
-
-        root.addView(header("Otros"))
-        root.addView(Button(this).apply { text = "Reiniciar km del viaje"; setOnClickListener { PodController.resetTrip() } })
-        root.addView(Button(this).apply {
-            text = "Olvidar vinculación (pedir PIN de nuevo)"; setOnClickListener { PodController.forgetPairing() }
+        // ---- Settings -------------------------------------------------------------------------
+        content.addView(section("Ajustes"))
+        val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rounded(card, 24) }
+        settings.setPadding(px(16), px(4), px(16), px(4))
+        settings.addView(toggle("Conexión automática", "Se conecta sola al prender la moto", PodController.autoConnect) {
+            PodController.setOptions(auto = it)
         })
+        settings.addView(toggle("Saludo al conectar", "Bandera y brújula girando al prender", PodController.greeting) {
+            PodController.setOptions(greet = it)
+        })
+        settings.addView(toggle("Llamada entrante", "Ícono de llamada en el Tripper", PodController.callAlerts) {
+            PodController.setOptions(calls = it)
+        })
+        settings.addView(toggle("Últimos 3 dígitos de quien llama", "Para contactos guardados pide permiso de agenda",
+            PodController.callDigits) {
+            PodController.setOptions(digits = it)
+            if (it) requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2)
+        })
+        settings.addView(toggle("Aviso de batería baja", "Si el teléfono baja de 15%", PodController.batteryAlerts) {
+            PodController.setOptions(battery = it)
+        })
+        settings.addView(toggle("Día/noche automático", "Noche de 20 a 7 h", PodController.nightAuto) {
+            PodController.setNight(it, PodController.night)
+        })
+        settings.addView(toggle("Modo noche", "Cuando el automático está apagado", PodController.night) {
+            PodController.setNight(PodController.nightAuto, it)
+        })
+        content.addView(settings, MATCH_PARENT, WRAP_CONTENT)
 
-        root.addView(header("Registro"))
-        log = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 11f; setTextIsSelectable(true) }
-        root.addView(log)
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(chipButton("Reiniciar km", card) { PodController.resetTrip() },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = px(6) })
+        actions.addView(chipButton("Pedir PIN de nuevo", card) { PodController.forgetPairing() },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = px(6) })
+        content.addView(actions, lp(top = 12))
 
-        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        screen.addView(top, MATCH_PARENT, WRAP_CONTENT)
-        screen.addView(
-            ScrollView(this).apply { addView(root, MATCH_PARENT, WRAP_CONTENT) },
-            LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f),
-        )
-        // Android 15 draws apps edge to edge: keep content clear of the status and navigation bars.
-        screen.setOnApplyWindowInsetsListener { v, insets ->
+        // ---- Diagnostics (hidden) -------------------------------------------------------------
+        val diagHeader = TextView(this).apply {
+            text = "Diagnóstico ▸"; textSize = 14f; setTextColor(muted); setPadding(px(4), px(24), 0, px(8))
+            setOnClickListener {
+                diagOpen = !diagOpen
+                text = if (diagOpen) "Diagnóstico ▾" else "Diagnóstico ▸"
+                diagBody.visibility = if (diagOpen) View.VISIBLE else View.GONE
+                refresh()
+            }
+        }
+        content.addView(diagHeader)
+        diagBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE; background = rounded(card, 18)
+            setPadding(px(12), px(12), px(12), px(12))
+        }
+        diagText = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextColor(muted) }
+        diagBody.addView(diagText)
+        logText = TextView(this).apply {
+            typeface = Typeface.MONOSPACE; textSize = 10f; setTextColor(muted); setTextIsSelectable(true)
+            setPadding(0, px(8), 0, 0)
+        }
+        diagBody.addView(logText)
+        content.addView(diagBody, MATCH_PARENT, WRAP_CONTENT)
+
+        val root = ScrollView(this).apply { setBackgroundColor(bg); addView(content, MATCH_PARENT, WRAP_CONTENT) }
+        // Android 15 draws edge to edge: keep content clear of the system bars.
+        root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -178,9 +236,70 @@ class MainActivity : Activity(), PodController.UiListener {
             }
             insets
         }
-        setContentView(screen)
+        setContentView(root)
         requestPermissionsIfNeeded()
     }
+
+    // ---- UI helpers ---------------------------------------------------------------------------
+
+    private fun rounded(color: Int, radiusDp: Int) = GradientDrawable().apply {
+        setColor(color); cornerRadius = radiusDp * dp
+    }
+
+    private fun lp(top: Int = 0) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(top) }
+
+    private fun section(title: String) = TextView(this).apply {
+        text = title.uppercase(); textSize = 12f; letterSpacing = 0.08f; setTextColor(muted)
+        typeface = Typeface.DEFAULT_BOLD; setPadding(px(4), px(22), 0, px(8))
+    }
+
+    private fun chipButton(label: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
+        text = label; textSize = 15f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+        setTextColor(if (color == accent) 0xFF000000.toInt() else this@MainActivity.text)
+        background = rounded(color, 14); setPadding(px(14), px(12), px(14), px(12))
+        setOnClickListener { onClick() }
+    }
+
+    private fun <T> chipGrid(items: List<Pair<T, String>>, store: MutableMap<T, TextView>, pick: (T) -> Unit): LinearLayout {
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        items.chunked(2).forEach { row ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.forEachIndexed { i, (value, label) ->
+                val chip = TextView(this).apply {
+                    text = label; textSize = 16f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+                    setPadding(px(8), px(16), px(8), px(16)); setOnClickListener { pick(value); refresh() }
+                }
+                store[value] = chip
+                r.addView(chip, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                    if (i == 0) rightMargin = px(5) else leftMargin = px(5)
+                })
+            }
+            grid.addView(r, lp(top = if (grid.childCount == 0) 0 else 10))
+        }
+        return grid
+    }
+
+    private fun styleChip(chip: TextView, selected: Boolean) {
+        chip.background = rounded(if (selected) accent else card, 16)
+        chip.setTextColor(if (selected) 0xFF000000.toInt() else text)
+    }
+
+    @Suppress("UseSwitchCompatOrMaterialCode")
+    private fun toggle(title: String, subtitle: String, initial: Boolean, onChange: (Boolean) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(12), 0, px(12))
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(this).apply { text = title; textSize = 16f; setTextColor(this@MainActivity.text) })
+        col.addView(TextView(this).apply { text = subtitle; textSize = 12f; setTextColor(muted) })
+        row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val sw = Switch(this).apply { isChecked = initial; setOnCheckedChangeListener { _, v -> onChange(v) } }
+        row.addView(sw)
+        row.setOnClickListener { sw.toggle() }
+        return row
+    }
+
+    // ---- Actions ------------------------------------------------------------------------------
 
     private fun toggleConnect() {
         if (PodController.wantConnected) {
@@ -216,54 +335,68 @@ class MainActivity : Activity(), PodController.UiListener {
         return flat.split(':').any { it == me }
     }
 
+    // ---- Refresh ------------------------------------------------------------------------------
+
     private val ticker = object : Runnable {
         override fun run() { refresh(); main.postDelayed(this, 1_000) }
     }
 
     private fun refresh() {
-        status.text = PodController.status
-        connectBtn.text = if (PodController.wantConnected) "Desconectar" else "Conectar al Tripper"
-        pinRow.visibility = if (PodController.awaitingPin) View.VISIBLE else View.GONE
-        explorerRow.visibility = if (PodController.idleMode == IdleMode.ICON_EXPLORER) View.VISIBLE else View.GONE
-        notifWarning.visibility = if (notificationAccessGranted()) View.GONE else View.VISIBLE
-        val n = PodController.nav
-        live.text = buildString {
-            append("Velocidad GPS: ${PodController.speedKmh} km/h\n")
-            append("Viaje: %.1f km\n".format(PodController.tripMeters / 1000))
-            PodController.bearing?.let { append("Rumbo: ${it.toInt()}°\n") }
-            if (PodController.idleMode == IdleMode.ICON_EXPLORER) {
-                val code = PodController.explorerIcon
-                append("Ícono en pantalla: 0x%02X (%d) · %s\n".format(code, code,
-                    ar.nuezco.tripper.protocol.Icons.name(code) ?: "desconocido, ¿qué ves?"))
-            }
-            append("Batería del teléfono: ${PodController.batteryPercent}%")
-            if (PodController.batteryCharging) append(" (cargando)")
-            if (PodController.batteryLow) append(" ⚠ aviso en el Tripper")
-            append('\n')
-            if (PodController.callRinging) append("📞 Llamada entrante en el Tripper\n")
-            if (n != null) {
-                append("Navegando (${NavListener.NAV_APPS[PodController.navSource] ?: "?"}): ícono 0x%02X".format(n.icon))
-                n.distanceMeters?.let { append(", en $it m") }
-                append('\n')
-            }
-            append(if (NavListener.bound) "Lector de notificaciones: activo\n"
-                else "Lector de notificaciones: NO activo\n")
-            val raw = NavListener.lastRaw
-            append(if (raw.isEmpty()) "Última notificación de navegación: ninguna todavía"
-                else "Última notificación de navegación:\n$raw")
-            val seen = NavListener.seen.entries.sortedByDescending { it.value }.take(6)
-            append("\nNotificaciones recibidas: ")
-            append(if (seen.isEmpty()) "ninguna" else seen.joinToString(", ") { "${it.key.substringAfterLast('.')} (${it.value})" })
+        val c = PodController
+        val connected = c.connected && !c.awaitingPin
+        statusPill.text = when {
+            connected -> "●  Conectado"
+            c.awaitingPin -> "●  Esperando PIN"
+            c.wantConnected -> "●  Buscando el Tripper"
+            else -> "●  Desconectado"
         }
-        log.text = PodLog.text()
+        statusPill.setTextColor(if (connected) 0xFF000000.toInt() else text)
+        statusPill.background = rounded(if (connected) ok else cardHi, 12)
+        statusText.text = if (connected) "" else c.status
+        connectBtn.text = if (c.wantConnected) "Desconectar" else "Conectar al Tripper"
+        connectBtn.background = rounded(if (c.wantConnected) cardHi else accent, 18)
+        connectBtn.setTextColor(if (c.wantConnected) text else 0xFF000000.toInt())
+        pinCard.visibility = if (c.awaitingPin) View.VISIBLE else View.GONE
+        notifCard.visibility = if (notificationAccessGranted()) View.GONE else View.VISIBLE
+
+        preview.show(c.lastScreen, connected, c.nightNow)
+        speedText.text = "${c.speedKmh}"
+        tripText.text = "Viaje  %.1f km".format(c.tripMeters / 1000)
+        infoText.text = buildString {
+            val n = c.nav
+            if (n != null) append("Navegando con ${NavListener.NAV_APPS[c.navSource] ?: "GPS"}\n")
+            if (c.callRinging) append("Llamada entrante\n")
+            append("Batería ${c.batteryPercent}%")
+            if (c.batteryCharging) append(" · cargando")
+            if (c.batteryLow) append(" · aviso activo")
+        }
+
+        idleChips.forEach { (m, chip) -> styleChip(chip, m == c.idleMode) }
+        bottomChips.forEach { (b, chip) -> styleChip(chip, b == c.navBottom) }
+        explorerRow.visibility = if (c.idleMode == IdleMode.ICON_EXPLORER) View.VISIBLE else View.GONE
+        val code = c.explorerIcon
+        explorerName.text = "Ícono %d (0x%02X)\n%s".format(code, code, Icons.name(code) ?: "Desconocido: ¿qué ves en el Tripper?")
+
+        if (diagOpen) {
+            diagText.text = buildString {
+                append(if (NavListener.bound) "Lector de notificaciones: activo\n" else "Lector de notificaciones: NO activo\n")
+                val raw = NavListener.lastRaw
+                append(if (raw.isEmpty()) "Última navegación: ninguna\n" else "Última navegación:\n$raw\n")
+                val seen = NavListener.seen.entries.sortedByDescending { it.value }.take(6)
+                append("Notificaciones: ")
+                append(if (seen.isEmpty()) "ninguna" else seen.joinToString(", ") { "${it.key.substringAfterLast('.')} (${it.value})" })
+                c.bearing?.let { append("\nRumbo: ${it.toInt()}°") }
+            }
+            logText.text = PodLog.text()
+        }
     }
 
     override fun onChanged() { main.post { refresh() } }
 
     override fun onResume() {
         super.onResume()
-        // If access is granted but Android has not bound the listener (common after installing an update), ask again.
-        if (notificationAccessGranted() && !NavListener.bound && Build.VERSION.SDK_INT >= 24) {
+        // If access is granted but Android has not bound the listener (common after an update), ask again.
+        if (notificationAccessGranted() && !NavListener.bound) {
             android.service.notification.NotificationListenerService.requestRebind(
                 ComponentName(this, NavListener::class.java),
             )

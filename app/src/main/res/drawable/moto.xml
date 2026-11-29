@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stylised black retro roadster, drawn for this app (not an official image). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp" android:height="140dp"
+    android:viewportWidth="240" android:viewportHeight="140">
+    <!-- ground shadow -->
+    <path android:fillColor="#33000000" android:pathData="M20,134 Q120,126 225,134 Q120,140 20,134 Z" />
+    <!-- tyres -->
+    <path android:strokeColor="#0B0B0D" android:strokeWidth="10"
+        android:pathData="M25,105 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0 M160,105 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0" />
+    <!-- rims -->
+    <path android:strokeColor="#4A4E57" android:strokeWidth="2"
+        android:pathData="M33,105 a22,22 0 1,0 44,0 a22,22 0 1,0 -44,0 M168,105 a22,22 0 1,0 44,0 a22,22 0 1,0 -44,0" />
+    <!-- spokes -->
+    <path android:strokeColor="#3A3D44" android:strokeWidth="1"
+        android:pathData="M55,83 L55,127 M33,105 L77,105 M40,90 L70,120 M70,90 L40,120 M190,83 L190,127 M168,105 L212,105 M175,90 L205,120 M205,90 L175,120" />
+    <!-- hubs -->
+    <path android:fillColor="#9AA0AA"
+        android:pathData="M50,105 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0 M185,105 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <!-- exhaust -->
+    <path android:strokeColor="#8C929C" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M112,100 Q80,113 38,104" />
+    <path android:strokeColor="#5E636C" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M44,105 L30,102" />
+    <!-- swing arm and frame -->
+    <path android:strokeColor="#16171A" android:strokeWidth="6" android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M55,105 L112,99 M70,70 L104,72 M160,52 L150,96 M82,80 L55,105" />
+    <!-- rear fender -->
+    <path android:strokeColor="#16171A" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M28,84 Q52,68 84,78" />
+    <!-- tail light -->
+    <path android:fillColor="#FF4B2B" android:pathData="M24,80 L32,78 L33,83 L25,85 Z" />
+    <!-- engine -->
+    <path android:fillColor="#25272C" android:pathData="M104,72 L146,70 L151,96 L112,100 Q99,95 104,72 Z" />
+    <path android:strokeColor="#565B64" android:strokeWidth="1.5"
+        android:pathData="M110,78 L144,77 M110,84 L146,83 M111,90 L148,89" />
+    <!-- seat -->
+    <path android:fillColor="#141416"
+        android:pathData="M56,68 Q58,57 72,57 L108,57 Q113,57 113,63 L111,68 L58,71 Z" />
+    <!-- tank -->
+    <path android:fillColor="#1C1D21"
+        android:pathData="M104,62 Q108,43 132,41 Q155,39 161,50 Q163,60 150,66 L112,70 Z" />
+    <path android:strokeColor="#50545D" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M116,50 Q132,44 151,47" />
+    <!-- orange accent stripe -->
+    <path android:strokeColor="#FF6A13" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M114,58 Q134,52 154,55" />
+    <!-- front fork (chrome) and fender -->
+    <path android:strokeColor="#A6ACB6" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M166,46 L190,105" />
+    <path android:strokeColor="#16171A" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M167,80 Q190,69 213,82" />
+    <!-- handlebar -->
+    <path android:strokeColor="#A6ACB6" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M148,33 Q160,35 168,40" />
+    <!-- round headlamp -->
+    <path android:fillColor="#25272C" android:strokeColor="#A6ACB6" android:strokeWidth="2"
+        android:pathData="M164,47 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
+    <path android:fillColor="#FFD9A0" android:pathData="M168,47 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+</vector>

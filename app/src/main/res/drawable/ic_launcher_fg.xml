@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher foreground: the round pod with an orange arrow. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#000000" android:strokeColor="#3A3D44" android:strokeWidth="3"
+        android:pathData="M30,54 a24,24 0 1,0 48,0 a24,24 0 1,0 -48,0" />
+    <path android:fillColor="#F2F2F2" android:pathData="M35,54 a19,19 0 1,1 38,0 Z" />
+    <path android:fillColor="#FF6A13" android:pathData="M54,36 L63,48 L57,48 L57,54 L51,54 L51,48 L45,48 Z" />
+</vector>
