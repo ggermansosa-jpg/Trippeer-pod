@@ -219,6 +219,8 @@ class MainActivity : Activity(), PodController.UiListener {
                 n.distanceMeters?.let { append(", en $it m") }
                 append('\n')
             }
+            append(if (NavListener.bound) "Lector de notificaciones: activo\n"
+                else "Lector de notificaciones: NO activo\n")
             val raw = NavListener.lastRaw
             append(if (raw.isEmpty()) "Última notificación de navegación: ninguna todavía"
                 else "Última notificación de navegación:\n$raw")
@@ -230,6 +232,12 @@ class MainActivity : Activity(), PodController.UiListener {
 
     override fun onResume() {
         super.onResume()
+        // If access is granted but Android has not bound the listener (common after installing an update), ask again.
+        if (notificationAccessGranted() && !NavListener.bound && Build.VERSION.SDK_INT >= 24) {
+            android.service.notification.NotificationListenerService.requestRebind(
+                ComponentName(this, NavListener::class.java),
+            )
+        }
         PodController.addListener(this)
         main.post(ticker)
     }

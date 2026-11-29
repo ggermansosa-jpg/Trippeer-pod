@@ -25,6 +25,8 @@ class NavListener : NotificationListenerService() {
         )
         /** Last raw texts received, shown in the app to help tune the parser. */
         @Volatile var lastRaw: String = ""
+        /** True while Android has the listener bound (notification access granted and active). */
+        @Volatile var bound = false
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -35,31 +37,45 @@ class NavListener : NotificationListenerService() {
         PodController.init(this)
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) {
+    override fun onListenerConnected() {
+        bound = true
+        main.post { PodLog.add("Lector de notificaciones activo") }
+        // Navigation may already be running: read what is on screen now.
+        runCatching { activeNotifications }.getOrNull()?.forEach { handle(it) }
+    }
+
+    override fun onListenerDisconnected() {
+        bound = false
+        main.post { PodLog.add("Lector de notificaciones desactivado por Android") }
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) = handle(sbn)
+
+    private fun handle(sbn: StatusBarNotification) {
         val app = NAV_APPS[sbn.packageName] ?: return
         val n = sbn.notification ?: return
-        // Navigation instructions come in an ongoing notification.
-        if (n.flags and Notification.FLAG_ONGOING_EVENT == 0) return
-        val e = n.extras ?: return
-        fun s(key: String) = e.getCharSequence(key)?.toString()?.trim().orEmpty()
+        val e = n.extras
+        fun s(key: String) = e?.getCharSequence(key)?.toString()?.trim().orEmpty()
         val title = s(Notification.EXTRA_TITLE)
         val text = s(Notification.EXTRA_TEXT)
         val big = s(Notification.EXTRA_BIG_TEXT)
         val sub = s(Notification.EXTRA_SUB_TEXT)
         val info = s(Notification.EXTRA_INFO_TEXT)
         val summary = s(Notification.EXTRA_SUMMARY_TEXT)
+        val ticker = n.tickerText?.toString()?.trim().orEmpty()
 
-        val raw = listOf(title, text, big, sub, info, summary).filter { it.isNotEmpty() }.joinToString(" | ")
-        if (raw == lastKey) return
-        lastKey = raw
-        lastRaw = "$app: $raw"
+        val raw = listOf(title, text, big, sub, info, summary, ticker).filter { it.isNotEmpty() }.joinToString(" | ")
+        val key = "${sbn.packageName}|$raw"
+        if (key == lastKey) return
+        lastKey = key
+        lastRaw = "$app: ${raw.ifEmpty { "(sin texto: la app usa un diseño propio)" }}"
 
         val parsed = ManeuverParser.parse(
-            primary = listOf(title, text, big),
+            primary = listOf(title, text, big, ticker),
             secondary = listOf(sub, info, summary),
         )
         main.post {
-            PodLog.add("$app: $raw")
+            PodLog.add(lastRaw)
             if (parsed != null) PodController.onNavigation(sbn.packageName, parsed)
             else PodLog.add("No se reconoció la maniobra")
         }
@@ -67,7 +83,6 @@ class NavListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (sbn.packageName !in NAV_APPS) return
-        if (sbn.notification?.flags?.and(Notification.FLAG_ONGOING_EVENT) == 0) return
         lastKey = null
         main.post { PodController.onNavigationEnded(sbn.packageName) }
     }
