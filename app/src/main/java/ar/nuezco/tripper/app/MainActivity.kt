@@ -224,6 +224,9 @@ class MainActivity : Activity(), PodController.UiListener {
             val raw = NavListener.lastRaw
             append(if (raw.isEmpty()) "Última notificación de navegación: ninguna todavía"
                 else "Última notificación de navegación:\n$raw")
+            val seen = NavListener.seen.entries.sortedByDescending { it.value }.take(6)
+            append("\nNotificaciones recibidas: ")
+            append(if (seen.isEmpty()) "ninguna" else seen.joinToString(", ") { "${it.key.substringAfterLast('.')} (${it.value})" })
         }
         log.text = PodLog.text()
     }

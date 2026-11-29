@@ -27,6 +27,8 @@ class NavListener : NotificationListenerService() {
         @Volatile var lastRaw: String = ""
         /** True while Android has the listener bound (notification access granted and active). */
         @Volatile var bound = false
+        /** Diagnostics: how many notifications each app sent while the listener was active. */
+        val seen = java.util.concurrent.ConcurrentHashMap<String, Int>()
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -52,6 +54,7 @@ class NavListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) = handle(sbn)
 
     private fun handle(sbn: StatusBarNotification) {
+        seen.merge(sbn.packageName, 1, Int::plus)
         val app = NAV_APPS[sbn.packageName] ?: return
         val n = sbn.notification ?: return
         val e = n.extras
