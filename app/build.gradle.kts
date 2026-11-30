@@ -48,6 +48,7 @@ android {
 dependencies {
     implementation(project(":protocol"))
     implementation("androidx.core:core:1.13.1")
-    // On-device text recognition to read the odometer from a photo (works offline, no account).
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // On-device text recognition to read the odometer from a photo (no account needed).
+    // Uses the model from Google Play services (downloaded on first use) to keep the APK small.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 }
