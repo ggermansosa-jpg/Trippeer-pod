@@ -61,6 +61,10 @@ class MainActivity : Activity(), PodController.UiListener {
     private val limitChips = mutableMapOf<Int, TextView>()
     private val targetChips = mutableMapOf<Target, TextView>()
     private lateinit var targetInfo: TextView
+    private lateinit var fuelBtn: TextView
+    private lateinit var speedUnitText: TextView
+    private val nightChips = mutableMapOf<Int, TextView>()
+    private val unitChips = mutableMapOf<Boolean, TextView>()
     private lateinit var diagBody: LinearLayout
     private lateinit var diagText: TextView
     private lateinit var logText: TextView
@@ -134,13 +138,32 @@ class MainActivity : Activity(), PodController.UiListener {
         val stats = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), 0, 0, 0) }
         speedText = TextView(this).apply { textSize = 44f; typeface = Typeface.DEFAULT_BOLD; setTextColor(this@MainActivity.text) }
         stats.addView(speedText)
-        stats.addView(TextView(this).apply { text = "km/h GPS"; textSize = 13f; setTextColor(muted) })
+        speedUnitText = TextView(this).apply { textSize = 13f; setTextColor(muted) }
+        stats.addView(speedUnitText)
         tripText = TextView(this).apply { textSize = 16f; setTextColor(this@MainActivity.text); setPadding(0, px(10), 0, 0) }
         stats.addView(tripText)
         infoText = TextView(this).apply { textSize = 13f; setTextColor(muted); setPadding(0, px(4), 0, 0) }
         stats.addView(infoText)
         live.addView(stats, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         content.addView(live, MATCH_PARENT, WRAP_CONTENT)
+
+        // Fuel tank button
+        fuelBtn = TextView(this).apply {
+            textSize = 17f; typeface = Typeface.DEFAULT_BOLD; setTextColor(this@MainActivity.text)
+            background = rounded(card, 20); setPadding(px(16), px(16), px(16), px(16))
+            setOnClickListener { startActivity(Intent(this@MainActivity, FuelActivity::class.java)) }
+        }
+        content.addView(fuelBtn, lp(top = 12))
+
+        // Day / night, whenever you want
+        content.addView(section("Pantalla del Tripper"))
+        content.addView(chipGrid(listOf(0 to "Auto (20 a 7 h)", 1 to "☀  Día", 2 to "🌙  Noche"), nightChips) {
+            when (it) {
+                0 -> PodController.setNight(true, PodController.night)
+                1 -> PodController.setNight(false, false)
+                else -> PodController.setNight(false, true)
+            }
+        })
 
         // ---- Modes ----------------------------------------------------------------------------
         content.addView(section("Sin navegación muestra"))
@@ -179,8 +202,9 @@ class MainActivity : Activity(), PodController.UiListener {
         ), bottomChips) { PodController.setNavBottom(it) })
 
         content.addView(section("Alerta de velocidad"))
-        content.addView(chipGrid(listOf(0 to "Apagada", 40 to "40 km/h", 60 to "60 km/h", 80 to "80 km/h",
-            110 to "110 km/h", 130 to "130 km/h"), limitChips) { PodController.setSpeedLimit(it) })
+        val limits = if (PodController.imperial) listOf(0, 40, 56, 80, 113, 129) else listOf(0, 40, 60, 80, 110, 130)
+        content.addView(chipGrid(limits.map { it to if (it == 0) "Apagada"
+            else "${PodController.speedIn(it)} ${PodController.speedUnit}" }, limitChips) { PodController.setSpeedLimit(it) })
 
         content.addView(section("Ir a (sin Google Maps)"))
         content.addView(chipGrid(listOf(Target.NONE to "Nada", Target.HOME to "🏠  Casa",
@@ -219,13 +243,16 @@ class MainActivity : Activity(), PodController.UiListener {
         settings.addView(toggle("Aviso de batería baja", "Si el teléfono baja de 15%", PodController.batteryAlerts) {
             PodController.setOptions(battery = it)
         })
-        settings.addView(toggle("Día/noche automático", "Noche de 20 a 7 h", PodController.nightAuto) {
-            PodController.setNight(it, PodController.night)
-        })
-        settings.addView(toggle("Modo noche", "Cuando el automático está apagado", PodController.night) {
-            PodController.setNight(PodController.nightAuto, it)
-        })
         content.addView(settings, MATCH_PARENT, WRAP_CONTENT)
+
+        content.addView(section("Unidades de velocidad"))
+        content.addView(chipGrid(listOf(false to "km/h", true to "mph"), unitChips) {
+            if (it != PodController.imperial) { PodController.setUnits(it); recreate() }
+        })
+        content.addView(TextView(this).apply {
+            text = "Las distancias en el Tripper siempre se ven en m/km: son etiquetas fijas del equipo."
+            textSize = 12f; setTextColor(muted); setPadding(px(4), px(8), 0, 0)
+        })
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(chipButton("Reiniciar km", card) { PodController.resetTrip() },
@@ -395,18 +422,25 @@ class MainActivity : Activity(), PodController.UiListener {
         notifCard.visibility = if (notificationAccessGranted()) View.GONE else View.VISIBLE
 
         preview.show(c.lastScreen, connected, c.nightNow)
-        speedText.text = "${c.speedKmh}"
-        tripText.text = "Viaje  %.1f km · máx %d".format(c.tripMeters / 1000, c.maxSpeedKmh)
+        speedText.text = "${c.speedIn(c.speedKmh)}"
+        speedUnitText.text = "${c.speedUnit} GPS"
+        val range = FuelStore.rangeKm
+        fuelBtn.text = if (range == null) "⛽  Tanque · registrá una carga para calcular la autonomía"
+            else "⛽  Tanque · autonomía %.0f %s · %.1f km/l%s".format(c.distIn(range), c.distUnit, FuelStore.kmPerLiter,
+                if (c.fuelLow) " · ⚠ reserva" else if (c.routeTooLong) " · ⚠ ruta más larga" else "")
+        nightChips.forEach { (k, chip) -> styleChip(chip, k == (if (c.nightAuto) 0 else if (c.night) 2 else 1)) }
+        unitChips.forEach { (k, chip) -> styleChip(chip, k == c.imperial) }
+        tripText.text = "Viaje  %.1f %s · máx %d".format(c.distIn(c.tripMeters / 1000), c.distUnit, c.speedIn(c.maxSpeedKmh))
         infoText.text = buildString {
             val n = c.nav
             if (n != null) append("Navegando con ${NavListener.NAV_APPS[c.navSource] ?: "GPS"}\n")
             if (c.callRinging) append("Llamada entrante\n")
-            if (c.overSpeed) append("⚠ Pasaste los ${c.speedLimit} km/h\n")
+            if (c.overSpeed) append("⚠ Pasaste los ${c.speedIn(c.speedLimit)} ${c.speedUnit}\n")
             if (c.navBottom == NavBottom.TRIP_ROTATE || c.idleMode == IdleMode.SPEEDO) {
                 append("Abajo: ${c.tripItem.label}\n")
             }
             val mins = (c.rideMillis / 60_000).toInt()
-            append("Andando %d:%02d · prom %d km/h\n".format(mins / 60, mins % 60, c.avgSpeedKmh))
+            append("Andando %d:%02d · prom %d %s\n".format(mins / 60, mins % 60, c.speedIn(c.avgSpeedKmh), c.speedUnit))
             append("Batería ${c.batteryPercent}%")
             if (c.batteryCharging) append(" · cargando")
             if (c.batteryLow) append(" · aviso activo")

@@ -25,7 +25,10 @@ enum class NavBottom { ARRIVAL, TIME_LEFT, DISTANCE_LEFT, SPEED, TRIP_ROTATE }
 enum class Target { NONE, HOME, BIKE }
 
 /** What the rotating trip computer is showing right now. */
-enum class TripItem(val label: String) { DISTANCE("km del viaje"), TIME("tiempo andando"), AVG("promedio km/h"), MAX("máxima km/h") }
+enum class TripItem(val label: String) {
+    DISTANCE("km del viaje"), TIME("tiempo andando"), AVG("velocidad promedio"), MAX("velocidad máxima"),
+    RANGE("autonomía estimada"),
+}
 
 /**
  * Brains of the app: keeps the link alive, decides which screen to show and re-sends it every 1.5 s
@@ -63,6 +66,15 @@ object PodController : PodConnection.Listener {
     var callDigits = true; private set
     /** Speed alert limit in km/h, 0 = off. */
     var speedLimit = 0; private set
+    /** Speeds on the pod and in the app in mph instead of km/h. */
+    var imperial = false; private set
+    var fuelAlerts = true; private set
+
+    // Fuel
+    private var fuelAlertUntil = 0L
+    private var lastFuelAlert = 0L
+    var routeTooLong = false; private set
+    val fuelLow get() = fuelAlerts && (FuelStore.rangeKm?.let { it < FuelStore.reserveKm } ?: false)
     var target = Target.NONE; private set
 
     // Trip computer
@@ -132,6 +144,9 @@ object PodController : PodConnection.Listener {
         greeting = p.getBoolean("greeting", true)
         callDigits = p.getBoolean("callDigits", true)
         speedLimit = p.getInt("speedLimit", 0)
+        imperial = p.getBoolean("imperial", false)
+        fuelAlerts = p.getBoolean("fuelAlerts", true)
+        FuelStore.init(app)
         home = loadPlace("home")
         bike = loadPlace("bike")
     }
@@ -145,6 +160,24 @@ object PodController : PodConnection.Listener {
     private fun savePlace(key: String, l: Location) {
         prefs().edit().putString("${key}_lat", l.latitude.toString()).putString("${key}_lon", l.longitude.toString()).apply()
     }
+
+    fun setUnits(mph: Boolean) {
+        imperial = mph
+        prefs().edit().putBoolean("imperial", mph).apply()
+        sendScreen(); changed()
+    }
+
+    fun setFuelAlerts(on: Boolean) {
+        fuelAlerts = on
+        prefs().edit().putBoolean("fuelAlerts", on).apply()
+        sendScreen(); changed()
+    }
+
+    /** km/h converted to the chosen unit. */
+    fun speedIn(kmh: Int): Int = if (imperial) (kmh / 1.609344).roundToInt() else kmh
+    fun distIn(km: Double): Double = if (imperial) km / 1.609344 else km
+    val speedUnit get() = if (imperial) "mph" else "km/h"
+    val distUnit get() = if (imperial) "mi" else "km"
 
     fun setSpeedLimit(kmh: Int) {
         speedLimit = kmh
@@ -318,6 +351,14 @@ object PodController : PodConnection.Listener {
 
     fun onNavigation(source: String, n: NavInstruction) {
         val first = nav == null
+        val range = FuelStore.rangeKm
+        val remaining = n.remainingMeters
+        val tooLong = fuelAlerts && range != null && remaining != null && remaining / 1000.0 > range
+        if (tooLong && !routeTooLong) {
+            PodLog.add("La ruta (${remaining!! / 1000} km) es más larga que la autonomía (${range!!.toInt()} km)")
+            fuelAlertUntil = System.currentTimeMillis() + 6_000L
+        }
+        routeTooLong = tooLong
         nav = n
         navAt = System.currentTimeMillis()
         navSource = source
@@ -329,6 +370,7 @@ object PodController : PodConnection.Listener {
 
     fun onNavigationEnded(source: String) {
         if (navSource != source) return
+        routeTooLong = false
         nav = null
         navSource = null
         if (idleMode == IdleMode.CLOCK && shownScreen) beginReturnToClock() else sendScreen()
@@ -341,7 +383,9 @@ object PodController : PodConnection.Listener {
         val now = System.currentTimeMillis()
         lastLoc?.let { prev ->
             if (loc.accuracy < 25f && loc.hasSpeed() && loc.speed > 1f) {
-                tripMeters += prev.distanceTo(loc)
+                val d = prev.distanceTo(loc)
+                tripMeters += d
+                FuelStore.addRiddenKm(d / 1000.0)
                 if (lastFixAt > 0) rideMillis += (now - lastFixAt).coerceAtMost(5_000L)
             }
         }
@@ -375,19 +419,20 @@ object PodController : PodConnection.Listener {
         NavBottom.TIME_LEFT -> n.remainingMinutes?.let { BottomLine.Duration(it / 60, it % 60) } ?: BottomLine.None
         NavBottom.DISTANCE_LEFT -> n.remainingMeters?.let { BottomLine.Distance(PodDistance.ofMeters(it)) }
             ?: BottomLine.None
-        NavBottom.SPEED -> BottomLine.Distance(PodDistance.rawNumber(speedKmh))
+        NavBottom.SPEED -> BottomLine.Distance(PodDistance.rawNumber(speedIn(speedKmh)))
         NavBottom.TRIP_ROTATE -> tripBottom()
     }
 
     /** Rotating trip computer for the bottom line: km, riding time, average and top speed. */
     private fun tripBottom(): BottomLine {
-        val items = TripItem.entries
+        val items = TripItem.entries.filter { it != TripItem.RANGE || FuelStore.rangeKm != null }
         tripItem = items[((System.currentTimeMillis() / TRIP_ROTATE_MS) % items.size).toInt()]
         return when (tripItem) {
             TripItem.DISTANCE -> BottomLine.Distance(PodDistance.ofMeters(tripMeters.toInt()))
             TripItem.TIME -> (rideMillis / 60_000).toInt().let { BottomLine.Duration(it / 60, it % 60) }
-            TripItem.AVG -> BottomLine.Distance(PodDistance.rawNumber(avgSpeedKmh))
-            TripItem.MAX -> BottomLine.Distance(PodDistance.rawNumber(maxSpeedKmh))
+            TripItem.AVG -> BottomLine.Distance(PodDistance.rawNumber(speedIn(avgSpeedKmh)))
+            TripItem.MAX -> BottomLine.Distance(PodDistance.rawNumber(speedIn(maxSpeedKmh)))
+            TripItem.RANGE -> BottomLine.Distance(PodDistance.ofMeters(((FuelStore.rangeKm ?: 0.0) * 1000).toInt()))
         }
     }
 
@@ -463,9 +508,20 @@ object PodController : PodConnection.Listener {
             }
             if (now < batteryAlertUntil) return Packets.navigation(Icons.LOW_BATTERY, PodDistance.NONE, nightNow)
         }
+        val range = FuelStore.rangeKm
+        val fuelScreen = { Packets.navigation(Icons.FUEL_ALERT, PodDistance.ofMeters(((range ?: 0.0) * 1000).toInt()),
+            nightNow, Icons.NONE, BottomLine.None, ringByDistance = false) }
+        if (now < fuelAlertUntil) return fuelScreen()
+        if (fuelLow) {
+            if (n == null && target == Target.NONE && idleMode != IdleMode.ICON_EXPLORER) return fuelScreen()
+            if (now - lastFuelAlert > BATTERY_ALERT_EVERY_MS) {
+                lastFuelAlert = now; fuelAlertUntil = now + BATTERY_ALERT_SHOW_MS
+                return fuelScreen()
+            }
+        }
         if (overSpeed) {
-            val alert = Packets.navigation(Icons.SPEED_ALERT, PodDistance.rawNumber(speedKmh), nightNow, Icons.NONE,
-                BottomLine.Distance(PodDistance.rawNumber(speedLimit)), ringByDistance = false)
+            val alert = Packets.navigation(Icons.SPEED_ALERT, PodDistance.rawNumber(speedIn(speedKmh)), nightNow, Icons.NONE,
+                BottomLine.Distance(PodDistance.rawNumber(speedIn(speedLimit))), ringByDistance = false)
             val guiding = n != null || target != Target.NONE
             // Without navigation the alert stays; while navigating it flashes 2 s out of every 6 s.
             if (!guiding || ((now - speedAlertCycle) % 6_000L) < 2_000L) return alert
@@ -481,7 +537,7 @@ object PodController : PodConnection.Listener {
         }
         return when (idleMode) {
             IdleMode.CLOCK -> null
-            IdleMode.SPEEDO -> Packets.speedometer(speedKmh, nightNow, tripBottom())
+            IdleMode.SPEEDO -> Packets.speedometer(speedIn(speedKmh), nightNow, tripBottom())
             IdleMode.COMPASS -> stableCompass()?.let { Packets.compass(it, nightNow) }
                 ?: Packets.navigation(Icons.NO_DATA, PodDistance.NONE, nightNow)
             IdleMode.ICON_EXPLORER -> ar.nuezco.tripper.protocol.Probes.packet(
