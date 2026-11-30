@@ -54,3 +54,14 @@ cada build se instale encima de la anterior. Sirve solo para instalar a mano, no
 Basado en la documentación pública de la comunidad:
 [OpenTripper](https://github.com/OSolerHugo/opentripper) (MIT) y
 [WazeTripper](https://github.com/DidoDes/wazetripper) (Apache-2.0). El código de este repo es propio.
+
+## Neumáticos (sensores Bluetooth de presión)
+
+Botón **🛞 Neumáticos** en la pantalla principal. Funciona con tapitas de válvula **BLE** (no con kits de 433 MHz con pantalla propia).
+La app escucha lo que transmiten, sin emparejar. Se asigna cada sensor a la rueda delantera o trasera y se elige la presión ideal
+(Hunter 350: 29 psi adelante, 33 psi atrás). Si una rueda baja más de 15 %, el Tripper muestra el ícono de peligro con la presión,
+la flechita chica a la izquierda (delantera) o derecha (trasera) y abajo la presión ideal. Con "Ordenador de viaje" las presiones
+también rotan en la línea de abajo.
+
+Formato soportado: el de las tapitas chinas más comunes (app "TPMSII", datos de fabricante 0x0100, dirección 80..83 EA CA).
+Para otras marcas, la pantalla de neumáticos muestra un registro crudo de lo que se escucha: con una captura se agrega el formato.

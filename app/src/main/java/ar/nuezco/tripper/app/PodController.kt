@@ -27,7 +27,7 @@ enum class Target { NONE, HOME, BIKE }
 /** What the rotating trip computer is showing right now. */
 enum class TripItem(val label: String) {
     DISTANCE("km del viaje"), TIME("tiempo andando"), AVG("velocidad promedio"), MAX("velocidad máxima"),
-    RANGE("autonomía estimada"),
+    RANGE("autonomía estimada"), TIRE_FRONT("presión delantera"), TIRE_REAR("presión trasera"),
 }
 
 /**
@@ -69,6 +69,10 @@ object PodController : PodConnection.Listener {
     /** Speeds on the pod and in the app in mph instead of km/h. */
     var imperial = false; private set
     var fuelAlerts = true; private set
+
+    // Tires
+    private var tireAlertUntil = 0L
+    private var lastTireAlert = 0L
 
     // Fuel
     private var fuelAlertUntil = 0L
@@ -147,6 +151,8 @@ object PodController : PodConnection.Listener {
         imperial = p.getBoolean("imperial", false)
         fuelAlerts = p.getBoolean("fuelAlerts", true)
         FuelStore.init(app)
+        TpmsStore.init(app)
+        TpmsStore.onChange = { changed() }
         home = loadPlace("home")
         bike = loadPlace("bike")
     }
@@ -425,7 +431,14 @@ object PodController : PodConnection.Listener {
 
     /** Rotating trip computer for the bottom line: km, riding time, average and top speed. */
     private fun tripBottom(): BottomLine {
-        val items = TripItem.entries.filter { it != TripItem.RANGE || FuelStore.rangeKm != null }
+        val items = TripItem.entries.filter {
+            when (it) {
+                TripItem.RANGE -> FuelStore.rangeKm != null
+                TripItem.TIRE_FRONT -> TpmsStore.enabled && TpmsStore.reading(TpmsStore.Wheel.FRONT) != null
+                TripItem.TIRE_REAR -> TpmsStore.enabled && TpmsStore.reading(TpmsStore.Wheel.REAR) != null
+                else -> true
+            }
+        }
         tripItem = items[((System.currentTimeMillis() / TRIP_ROTATE_MS) % items.size).toInt()]
         return when (tripItem) {
             TripItem.DISTANCE -> BottomLine.Distance(PodDistance.ofMeters(tripMeters.toInt()))
@@ -433,6 +446,10 @@ object PodController : PodConnection.Listener {
             TripItem.AVG -> BottomLine.Distance(PodDistance.rawNumber(speedIn(avgSpeedKmh)))
             TripItem.MAX -> BottomLine.Distance(PodDistance.rawNumber(speedIn(maxSpeedKmh)))
             TripItem.RANGE -> BottomLine.Distance(PodDistance.ofMeters(((FuelStore.rangeKm ?: 0.0) * 1000).toInt()))
+            TripItem.TIRE_FRONT -> TpmsStore.reading(TpmsStore.Wheel.FRONT)?.let { BottomLine.Distance(TpmsStore.podValue(it)) }
+                ?: BottomLine.None
+            TripItem.TIRE_REAR -> TpmsStore.reading(TpmsStore.Wheel.REAR)?.let { BottomLine.Distance(TpmsStore.podValue(it)) }
+                ?: BottomLine.None
         }
     }
 
@@ -517,6 +534,19 @@ object PodController : PodConnection.Listener {
             if (now - lastFuelAlert > BATTERY_ALERT_EVERY_MS) {
                 lastFuelAlert = now; fuelAlertUntil = now + BATTERY_ALERT_SHOW_MS
                 return fuelScreen()
+            }
+        }
+        // Low tire: hazard icon, pressure in the big number, small arrow left = front, right = rear.
+        TpmsStore.lowWheel?.let { w ->
+            val r = TpmsStore.reading(w)!!
+            val tireScreen = Packets.navigation(Icons.FUEL_ALERT, TpmsStore.podValue(r), nightNow,
+                if (w == TpmsStore.Wheel.FRONT) Icons.LANE_LEFT else Icons.LANE_RIGHT,
+                BottomLine.Distance(TpmsStore.podTarget(w)), ringByDistance = false)
+            if (now < tireAlertUntil) return tireScreen
+            if (n == null && target == Target.NONE && idleMode != IdleMode.ICON_EXPLORER) return tireScreen
+            if (now - lastTireAlert > BATTERY_ALERT_EVERY_MS) {
+                lastTireAlert = now; tireAlertUntil = now + BATTERY_ALERT_SHOW_MS
+                return tireScreen
             }
         }
         if (overSpeed) {

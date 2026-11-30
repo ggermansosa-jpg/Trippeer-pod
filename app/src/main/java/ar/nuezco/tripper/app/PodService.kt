@@ -80,6 +80,7 @@ class PodService : Service() {
             readBattery(registerReceiver(batteryReceiver, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
         }
         PodController.connect()
+        TpmsStore.setServiceRunning(true)
         return START_STICKY
     }
 
@@ -114,6 +115,7 @@ class PodService : Service() {
     override fun onDestroy() {
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(locationListener)
         runCatching { unregisterReceiver(batteryReceiver) }
+        TpmsStore.setServiceRunning(false)
         PodController.disconnect()
         super.onDestroy()
     }

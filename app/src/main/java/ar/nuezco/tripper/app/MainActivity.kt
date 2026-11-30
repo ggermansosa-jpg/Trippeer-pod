@@ -62,6 +62,7 @@ class MainActivity : Activity(), PodController.UiListener {
     private val targetChips = mutableMapOf<Target, TextView>()
     private lateinit var targetInfo: TextView
     private lateinit var fuelBtn: TextView
+    private lateinit var tireBtn: TextView
     private lateinit var speedUnitText: TextView
     private val nightChips = mutableMapOf<Int, TextView>()
     private val unitChips = mutableMapOf<Boolean, TextView>()
@@ -154,6 +155,14 @@ class MainActivity : Activity(), PodController.UiListener {
             setOnClickListener { startActivity(Intent(this@MainActivity, FuelActivity::class.java)) }
         }
         content.addView(fuelBtn, lp(top = 12))
+
+        // Tire pressure button
+        tireBtn = TextView(this).apply {
+            textSize = 17f; typeface = Typeface.DEFAULT_BOLD; setTextColor(this@MainActivity.text)
+            background = rounded(card, 20); setPadding(px(16), px(16), px(16), px(16))
+            setOnClickListener { startActivity(Intent(this@MainActivity, TpmsActivity::class.java)) }
+        }
+        content.addView(tireBtn, lp(top = 10))
 
         // Day / night, whenever you want
         content.addView(section("Pantalla del Tripper"))
@@ -428,6 +437,11 @@ class MainActivity : Activity(), PodController.UiListener {
         fuelBtn.text = if (range == null) "⛽  Tanque · registrá una carga para calcular la autonomía"
             else "⛽  Tanque · autonomía %.0f %s · %.1f km/l%s".format(c.distIn(range), c.distUnit, FuelStore.kmPerLiter,
                 if (c.fuelLow) " · ⚠ reserva" else if (c.routeTooLong) " · ⚠ ruta más larga" else "")
+        tireBtn.text = if (!TpmsStore.enabled) "🛞  Neumáticos · configurar sensores Bluetooth"
+            else TpmsStore.Wheel.entries.joinToString(" · ", prefix = "🛞  ") { w ->
+                val r = TpmsStore.reading(w)
+                "${if (w == TpmsStore.Wheel.FRONT) "Del" else "Tras"} ${r?.let { TpmsStore.format(it) } ?: "--"}${if (TpmsStore.isLow(w)) " ⚠" else ""}"
+            }
         nightChips.forEach { (k, chip) -> styleChip(chip, k == (if (c.nightAuto) 0 else if (c.night) 2 else 1)) }
         unitChips.forEach { (k, chip) -> styleChip(chip, k == c.imperial) }
         tripText.text = "Viaje  %.1f %s · máx %d".format(c.distIn(c.tripMeters / 1000), c.distUnit, c.speedIn(c.maxSpeedKmh))
