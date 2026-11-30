@@ -63,6 +63,7 @@ class MainActivity : Activity(), PodController.UiListener {
     private lateinit var targetInfo: TextView
     private lateinit var fuelBtn: TextView
     private lateinit var tireBtn: TextView
+    private lateinit var obdBtn: TextView
     private lateinit var speedUnitText: TextView
     private val nightChips = mutableMapOf<Int, TextView>()
     private val unitChips = mutableMapOf<Boolean, TextView>()
@@ -163,6 +164,14 @@ class MainActivity : Activity(), PodController.UiListener {
             setOnClickListener { startActivity(Intent(this@MainActivity, TpmsActivity::class.java)) }
         }
         content.addView(tireBtn, lp(top = 10))
+
+        // Engine (OBD) button
+        obdBtn = TextView(this).apply {
+            textSize = 17f; typeface = Typeface.DEFAULT_BOLD; setTextColor(this@MainActivity.text)
+            background = rounded(card, 20); setPadding(px(16), px(16), px(16), px(16))
+            setOnClickListener { startActivity(Intent(this@MainActivity, ObdActivity::class.java)) }
+        }
+        content.addView(obdBtn, lp(top = 10))
 
         // Day / night, whenever you want
         content.addView(section("Pantalla del Tripper"))
@@ -431,8 +440,20 @@ class MainActivity : Activity(), PodController.UiListener {
         notifCard.visibility = if (notificationAccessGranted()) View.GONE else View.VISIBLE
 
         preview.show(c.lastScreen, connected, c.nightNow)
-        speedText.text = "${c.speedIn(c.speedKmh)}"
-        speedUnitText.text = "${c.speedUnit} GPS"
+        speedText.text = "${c.speedIn(c.shownSpeedKmh)}"
+        speedUnitText.text = "${c.speedUnit} ${if (c.speedFromEcu) "ECU" else "GPS"}"
+        val o = ObdStore
+        obdBtn.text = when {
+            o.address == null -> "🔧  Motor (OBD) · configurar lector"
+            !o.live -> "🔧  Motor (OBD) · ${if (o.state == ObdStore.State.OFF) "desconectado" else "conectando…"}"
+            else -> buildString {
+                append("🔧  ")
+                o.value(ar.nuezco.tripper.protocol.ObdPid.RPM)?.let { append("%.0f rpm · ".format(it)) }
+                o.engineTemp?.let { append("%.0f °C · ".format(it)) }
+                o.volts?.let { append("%.1f V · ".format(it)) }
+                append(if (o.hasCodes) "⚠ ${o.stored!!.size} falla(s)" else "sin fallas")
+            }
+        }
         val range = FuelStore.rangeKm
         fuelBtn.text = if (range == null) "⛽  Tanque · registrá una carga para calcular la autonomía"
             else "⛽  Tanque · autonomía %.0f %s · %.1f km/l%s".format(c.distIn(range), c.distUnit, FuelStore.kmPerLiter,

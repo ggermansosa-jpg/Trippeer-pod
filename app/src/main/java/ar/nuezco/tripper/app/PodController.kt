@@ -10,6 +10,7 @@ import ar.nuezco.tripper.protocol.BottomLine
 import ar.nuezco.tripper.protocol.CompassDir
 import ar.nuezco.tripper.protocol.Icons
 import ar.nuezco.tripper.protocol.NavInstruction
+import ar.nuezco.tripper.protocol.ObdPid
 import ar.nuezco.tripper.protocol.Packets
 import ar.nuezco.tripper.protocol.PodDistance
 import java.util.Calendar
@@ -28,6 +29,7 @@ enum class Target { NONE, HOME, BIKE }
 enum class TripItem(val label: String) {
     DISTANCE("km del viaje"), TIME("tiempo andando"), AVG("velocidad promedio"), MAX("velocidad máxima"),
     RANGE("autonomía estimada"), TIRE_FRONT("presión delantera"), TIRE_REAR("presión trasera"),
+    RPM("RPM (miles)"), ENGINE_TEMP("temperatura del motor"), VOLTS("voltaje de batería"),
 }
 
 /**
@@ -69,6 +71,10 @@ object PodController : PodConnection.Listener {
     /** Speeds on the pod and in the app in mph instead of km/h. */
     var imperial = false; private set
     var fuelAlerts = true; private set
+
+    // Engine (OBD)
+    private var engineAlertUntil = 0L
+    private var lastEngineAlert = 0L
 
     // Tires
     private var tireAlertUntil = 0L
@@ -124,6 +130,9 @@ object PodController : PodConnection.Listener {
     private var navAt = 0L
     var navSource: String? = null; private set
     var speedKmh = 0; private set
+    /** Speed from the bike's ECU when an OBD reader is live, otherwise GPS. */
+    val shownSpeedKmh get() = ObdStore.value(ObdPid.SPEED)?.roundToInt() ?: speedKmh
+    val speedFromEcu get() = ObdStore.value(ObdPid.SPEED) != null
     var bearing: Float? = null; private set
     var tripMeters = 0.0; private set
     private var lastLoc: Location? = null
@@ -153,6 +162,8 @@ object PodController : PodConnection.Listener {
         FuelStore.init(app)
         TpmsStore.init(app)
         TpmsStore.onChange = { changed() }
+        ObdStore.init(app)
+        ObdStore.onChange = { changed() }
         home = loadPlace("home")
         bike = loadPlace("bike")
     }
@@ -425,7 +436,7 @@ object PodController : PodConnection.Listener {
         NavBottom.TIME_LEFT -> n.remainingMinutes?.let { BottomLine.Duration(it / 60, it % 60) } ?: BottomLine.None
         NavBottom.DISTANCE_LEFT -> n.remainingMeters?.let { BottomLine.Distance(PodDistance.ofMeters(it)) }
             ?: BottomLine.None
-        NavBottom.SPEED -> BottomLine.Distance(PodDistance.rawNumber(speedIn(speedKmh)))
+        NavBottom.SPEED -> BottomLine.Distance(PodDistance.rawNumber(speedIn(shownSpeedKmh)))
         NavBottom.TRIP_ROTATE -> tripBottom()
     }
 
@@ -436,6 +447,9 @@ object PodController : PodConnection.Listener {
                 TripItem.RANGE -> FuelStore.rangeKm != null
                 TripItem.TIRE_FRONT -> TpmsStore.enabled && TpmsStore.reading(TpmsStore.Wheel.FRONT) != null
                 TripItem.TIRE_REAR -> TpmsStore.enabled && TpmsStore.reading(TpmsStore.Wheel.REAR) != null
+                TripItem.RPM -> ObdStore.value(ObdPid.RPM) != null
+                TripItem.ENGINE_TEMP -> ObdStore.engineTemp != null
+                TripItem.VOLTS -> ObdStore.volts != null
                 else -> true
             }
         }
@@ -450,7 +464,23 @@ object PodController : PodConnection.Listener {
                 ?: BottomLine.None
             TripItem.TIRE_REAR -> TpmsStore.reading(TpmsStore.Wheel.REAR)?.let { BottomLine.Distance(TpmsStore.podValue(it)) }
                 ?: BottomLine.None
+            // Thousands of rpm with one decimal, like a tachometer: 4200 rpm shows "4.2".
+            TripItem.RPM -> BottomLine.Distance(PodDistance.ofMeters(((ObdStore.value(ObdPid.RPM) ?: 0.0)).toInt().coerceAtLeast(1000)))
+            TripItem.ENGINE_TEMP -> BottomLine.Distance(PodDistance.rawNumber((ObdStore.engineTemp ?: 0.0).roundToInt()))
+            TripItem.VOLTS -> BottomLine.Distance(PodDistance.ofMeters(((ObdStore.volts ?: 0.0) * 1000).toInt()))
         }
+    }
+
+    private fun engineAlert(night: Boolean): ByteArray? {
+        val o = ObdStore
+        if (!o.alerts || !o.live) return null
+        if (o.chargingLow) return Packets.navigation(Icons.LOW_BATTERY, PodDistance.ofMeters(((o.volts ?: 0.0) * 1000).toInt()),
+            night, Icons.NONE, BottomLine.None, ringByDistance = false)
+        if (o.overTemp) return Packets.navigation(Icons.FUEL_ALERT, PodDistance.rawNumber((o.engineTemp ?: 0.0).roundToInt()),
+            night, Icons.NONE, BottomLine.Distance(PodDistance.rawNumber(o.tempLimit)), ringByDistance = false)
+        if (o.hasCodes) return Packets.navigation(Icons.FUEL_ALERT, PodDistance.rawNumber(o.stored!!.size), night,
+            Icons.NONE, BottomLine.None, ringByDistance = false)
+        return null
     }
 
     /** Arrow and distance towards a saved place, from the GPS heading. */
@@ -536,6 +566,15 @@ object PodController : PodConnection.Listener {
                 return fuelScreen()
             }
         }
+        // Engine: charging problem (battery icon + volts), overheating (hazard + °C), trouble codes (hazard + count).
+        engineAlert(nightNow)?.let { screen ->
+            if (now < engineAlertUntil) return screen
+            if (n == null && target == Target.NONE && idleMode != IdleMode.ICON_EXPLORER) return screen
+            if (now - lastEngineAlert > BATTERY_ALERT_EVERY_MS) {
+                lastEngineAlert = now; engineAlertUntil = now + BATTERY_ALERT_SHOW_MS
+                return screen
+            }
+        }
         // Low tire: hazard icon, pressure in the big number, small arrow left = front, right = rear.
         TpmsStore.lowWheel?.let { w ->
             val r = TpmsStore.reading(w)!!
@@ -567,7 +606,7 @@ object PodController : PodConnection.Listener {
         }
         return when (idleMode) {
             IdleMode.CLOCK -> null
-            IdleMode.SPEEDO -> Packets.speedometer(speedIn(speedKmh), nightNow, tripBottom())
+            IdleMode.SPEEDO -> Packets.speedometer(speedIn(shownSpeedKmh), nightNow, tripBottom())
             IdleMode.COMPASS -> stableCompass()?.let { Packets.compass(it, nightNow) }
                 ?: Packets.navigation(Icons.NO_DATA, PodDistance.NONE, nightNow)
             IdleMode.ICON_EXPLORER -> ar.nuezco.tripper.protocol.Probes.packet(

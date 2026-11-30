@@ -65,3 +65,16 @@ también rotan en la línea de abajo.
 
 Formato soportado: el de las tapitas chinas más comunes (app "TPMSII", datos de fabricante 0x0100, dirección 80..83 EA CA).
 Para otras marcas, la pantalla de neumáticos muestra un registro crudo de lo que se escucha: con una captura se agrega el formato.
+
+## Motor (OBD)
+
+Botón **🔧 Motor (OBD)**. Usa un lector **ELM327 Bluetooth** (clásico o BLE) enchufado al conector de diagnóstico de la moto
+(en la Hunter 350 hace falta el cable adaptador del conector de Royal Enfield a OBD-II de 16 pines).
+
+- Lectores clásicos: emparejar antes en Ajustes de Android > Bluetooth (PIN 1234 o 0000). BLE: botón "Buscar".
+- Muestra en vivo lo que el ECU informe: RPM, velocidad del ECU, temperatura de motor/aceite, voltaje, acelerador, carga,
+  presión y temperatura de admisión, avance, tiempo desde el arranque. Lee códigos de falla guardados (03) y pendientes (07).
+- **Solo lectura**: la app nunca borra códigos ni escribe en el ECU (la consola bloquea esos comandos).
+- En el Tripper: RPM (en miles, "4.2"), temperatura y voltaje rotan en el ordenador de viaje; el velocímetro usa la velocidad del
+  ECU si está disponible. Avisos: falla de carga (ícono de batería con el voltaje), temperatura alta (peligro con °C, límite
+  configurable) y fallas guardadas (peligro con la cantidad).

@@ -81,6 +81,7 @@ class PodService : Service() {
         }
         PodController.connect()
         TpmsStore.setServiceRunning(true)
+        ObdStore.setServiceRunning(true)
         return START_STICKY
     }
 
@@ -116,6 +117,7 @@ class PodService : Service() {
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(locationListener)
         runCatching { unregisterReceiver(batteryReceiver) }
         TpmsStore.setServiceRunning(false)
+        ObdStore.setServiceRunning(false)
         PodController.disconnect()
         super.onDestroy()
     }
